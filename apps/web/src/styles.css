@@ -281,8 +281,23 @@ button.danger {
   padding: 0;
   list-style: none;
 }
-/* A card on the board is a button (it opens the card dialog), but looks like a tile */
-button.card-tile {
+/* A card on the board: a drag handle and a tile. The tile is a button (it opens the card
+   dialog), but looks like a tile */
+.card-row {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  /* Lets dnd-kit's touch sensor see a long press without the browser zooming on double tap,
+     selecting the card's text or opening its own long-press menu */
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.card-row > .card-tile {
+  flex: 1;
+  min-width: 0;
+}
+.card-tile {
   display: grid;
   gap: 4px;
   width: 100%;
@@ -297,6 +312,54 @@ button.card-tile {
 }
 button.card-tile:hover {
   border-color: var(--accent);
+}
+
+/* The grip a card or a column is dragged by. The dots come from CSS, so the card's text on the
+   page (and in the tests) is only its title; the button's name is its aria-label */
+.drag-handle {
+  flex: 0 0 auto;
+  align-self: stretch;
+  width: 20px;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 1;
+  cursor: grab;
+}
+.drag-handle::before {
+  content: '⠿';
+}
+.drag-handle:hover {
+  color: var(--fg);
+}
+.column-head .drag-handle {
+  align-self: center;
+}
+.column-head > .name-row,
+.column-head > form {
+  flex: 1;
+  min-width: 0;
+}
+/* The mouse drags a column by its head, a finger after a long press on it. Without these, the
+   long press on a phone selects the column name or opens the browser's menu instead */
+.column-head {
+  cursor: grab;
+  touch-action: manipulation;
+}
+.column-head h2 {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* The dragged item's own place in the list, while its copy follows the pointer */
+.card-row.dragging,
+.column.dragging {
+  opacity: 0.4;
+}
+.drag-overlay {
+  cursor: grabbing;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+  border-radius: var(--radius);
 }
 
 input,

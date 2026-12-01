@@ -12,6 +12,7 @@ import {
   signUp,
   signUpWithFamily,
   tile,
+  tileButton,
   UUID,
 } from './helpers';
 
@@ -25,7 +26,7 @@ function cardDialog(page: Page) {
 }
 
 async function openCard(page: Page, title: string) {
-  await tile(page, title).getByRole('button').click();
+  await tileButton(page, title).click();
   await expect(cardDialog(page)).toBeVisible();
 }
 
@@ -653,19 +654,19 @@ test('C17. focus goes back to the card tile when the dialog closes', async ({ pa
   await signUpWithFamily(page, 'The Testers');
   await createBoard(page, 'Chores');
   await addCard(page, 'To do', 'Wash the car');
-  const tileButton = tile(page, 'Wash the car').getByRole('button');
+  const washTile = tileButton(page, 'Wash the car');
   const dialog = cardDialog(page);
 
   await openCard(page, 'Wash the car');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(dialog).toBeHidden();
-  await expect(tileButton).toBeFocused();
+  await expect(washTile).toBeFocused();
 
   await openCard(page, 'Wash the car');
   await dialog.getByLabel('Title').fill('Wash the red car');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
-  await expect(tile(page, 'Wash the red car').getByRole('button')).toBeFocused();
+  await expect(tileButton(page, 'Wash the red car')).toBeFocused();
 });
 
 test('C18. coming back to a board does not open the card that was open on leaving', async ({
@@ -708,7 +709,7 @@ test('C19. another card does not open while the open one is still saving', async
   // even while the modal makes the page inert, so the test works either way
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await tile(page, 'Mow the lawn').getByRole('button').dispatchEvent('click');
+  await tileButton(page, 'Mow the lawn').dispatchEvent('click');
 
   release();
   await expect(dialog.getByRole('alert')).toHaveText('Simulated server failure');

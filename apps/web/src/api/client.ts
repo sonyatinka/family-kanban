@@ -31,8 +31,18 @@ export function hasLoggedOut(): boolean {
   return leftOnPurpose;
 }
 
+// Changes when the person using this tab changes: a logout, an expired session, another user
+// taking over. Not on a token refresh of the same user. Work started for one person and
+// finished later (a move waiting for its turn) checks it, so it is never done as someone else
+let sessionNumber = 0;
+
+export function currentSession(): number {
+  return sessionNumber;
+}
+
 function setSession(next: AuthResponse | null) {
   if (next) leftOnPurpose = false;
+  if ((next?.user.id ?? null) !== (session?.user.id ?? null)) sessionNumber++;
   session = next;
   listeners.forEach((l) => l());
 }

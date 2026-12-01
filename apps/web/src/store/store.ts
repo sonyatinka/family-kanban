@@ -1,5 +1,5 @@
 import { configureStore } from '@reduxjs/toolkit';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { boardUiSlice } from './boardUiSlice';
 
 // One store for the interface state of the whole app. configureStore turns on the Redux
@@ -18,3 +18,6 @@ export type AppDispatch = typeof store.dispatch;
 // state and the actions are checked against this store
 export const useAppSelector = useSelector.withTypes<RootState>();
 export const useAppDispatch = useDispatch.withTypes<AppDispatch>();
+// The store itself, for event handlers that must read the state as it is now, not as it was
+// at the last render (dnd-kit can call onDragEnd before React has re-rendered after onDragOver)
+export const useAppStore = useStore.withTypes<typeof store>();

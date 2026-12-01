@@ -6,9 +6,41 @@ import {
   type CardInfo,
   type ColumnInfo,
 } from '@family/shared';
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
+  type Active,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+  type DraggableSyntheticListeners,
+  type Over,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  horizontalListSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type Ref,
+} from 'react';
 import {
   boardQuery,
   forgetBoard,
@@ -16,24 +48,46 @@ import {
   useCreateColumn,
   useDeleteBoard,
   useDeleteColumn,
+  MoveSkipped,
+  useMove,
+  usePendingMoves,
+  movesBuiltOn,
   useRenameBoard,
   useRenameColumn,
+  withMoves,
 } from '../api/boards';
 import { ApiError } from '../api/client';
 import { familyQuery } from '../api/families';
+import { itemAbove, moveTo, placeCard } from '../lib/lists';
 import { BoardFilters } from '../components/BoardFilters';
 import { CardDialog } from '../components/CardDialog';
 import { EditableName } from '../components/EditableName';
 import { Field } from '../components/Field';
 import {
   cardClosed,
+  cardDraggedOver,
   cardMatcher,
   cardOpened,
+  dragDropped,
+  dragEnded,
+  dragsCleared,
+  moveFailed,
+  movesUndone,
+  dragStarted,
+  dropShown,
   filtersActive,
   filtersCleared,
   selectFilters,
+  type DragState,
 } from '../store/boardUiSlice';
-import { useAppDispatch, useAppSelector } from '../store/store';
+import { useAppDispatch, useAppSelector, useAppStore } from '../store/store';
+import {
+  boardAnnouncements,
+  boardCollisions,
+  boardScreenReaderInstructions,
+  dragData,
+  type DragData,
+} from './boardDnd';
 import { formatDueDate, today } from './format';
 import { fromApi, fromZod, noErrors } from './formErrors';
 
@@ -57,11 +111,27 @@ export function BoardPage() {
     );
   }
 
-  return <Board board={board.data} />;
+  // A Board per board: going from one board straight to another (Back and Forward between two
+  // board pages) gives a fresh component, whose hooks start over for the new board, and the old
+  // one's unmount closes its card dialog and clears its drag. (Move errors are in Redux by board
+  // id and stay either way)
+  return <Board key={board.data.id} board={board.data} />;
 }
 
-function Board({ board }: { board: BoardDetails }) {
+// Drop ids only need to be unique in this tab, and they never leave it, so a counter does.
+// (crypto.randomUUID exists only on HTTPS and localhost: the dev server opened from a phone over
+// the local network has no such function, and every drop would throw)
+let dropCounter = 0;
+const nextDropId = () => `drop-${++dropCounter}`;
+
+function Board({ board: cached }: { board: BoardDetails }) {
   const dispatch = useAppDispatch();
+  const store = useAppStore();
+  const queryClient = useQueryClient();
+  // The board as the user should see it: the one in the cache with the moves that are still on
+  // their way laid over it (see useMove). Recomputed only when one of the two changes
+  const pending = usePendingMoves(cached.id);
+  const board = useMemo(() => withMoves(cached, pending), [cached, pending]);
   // The family gives the link back and the names of the assignees. Usually it is already in
   // the cache: the user came here from the family page
   const family = useQuery(familyQuery(board.familyId));
@@ -74,26 +144,265 @@ function Board({ board }: { board: BoardDetails }) {
   // A deleted column goes away together with its focused Delete button; focus moves to the
   // "New column" field, which is always there, instead of falling to <body>
   const newColumnInput = useRef<HTMLInputElement>(null);
+  // The drag and the drop on this board, if any (the state is kept per tab; the board id makes
+  // sure it belongs here)
+  const drag = useAppSelector((state) => state.boardUi.drag);
+  const drop = useAppSelector((state) => state.boardUi.drop);
+  const here = drag?.boardId === board.id ? drag : null;
+  const dropHere = drop?.boardId === board.id ? drop : null;
+
   // Leaving the board closes its card: the filters are kept for a later visit, but the dialog
-  // must not pop up by itself when the user comes back
+  // must not pop up by itself when the user comes back. A drag can't outlive the screen either
   useEffect(
     () => () => {
       dispatch(cardClosed());
+      dispatch(dragsCleared());
     },
     [dispatch],
   );
 
-  // Each column is filtered once per render, with one prepared matcher
+  // A dropped item keeps its drop place until its move is in the list of moves on their way
+  // (see BoardUiState.drop); from then on the list shows it there
+  useEffect(() => {
+    if (dropHere && pending.some((move) => move.dropId === dropHere.dropId)) {
+      dispatch(dropShown(dropHere.dropId));
+    }
+  }, [dropHere, pending, dispatch]);
+
+  // ---- What the screen shows: the board + the drop and the drag from Redux ----
+
+  // Every card with its column, built once per board instead of searching on every pointer
+  // move during a drag
+  const cardsById = useMemo(() => {
+    const map = new Map<string, { card: CardInfo; column: ColumnInfo }>();
+    for (const column of board.columns) {
+      for (const card of column.cards) map.set(card.id, { card, column });
+    }
+    return map;
+  }, [board]);
+
   const filtered = filtersActive(filters);
-  const matches = cardMatcher(filters);
-  const visible = new Map(board.columns.map((c) => [c.id, c.cards.filter(matches)]));
+  // A dropped column waits at its new place. A column being dragged is not placed here: dnd-kit
+  // moves it on screen until the drop, wherever the board's columns are by then
+  const columns = useMemo(
+    () =>
+      dropHere?.kind === 'column'
+        ? moveTo(board.columns, dropHere.id, dropHere.index)
+        : board.columns,
+    [board, dropHere],
+  );
+  // The visible cards of every column, with a dropped card at its drop place. Filtered again
+  // only when the board, the filters or the drop change, not on every pointer move
+  const settled = useMemo(() => {
+    const matches = cardMatcher(filters);
+    const lists = new Map(columns.map((c) => [c.id, c.cards.filter(matches)]));
+    return withCardAt(lists, dropHere, cardsById, false);
+  }, [columns, filters, dropHere, cardsById]);
+  // ...and with the dragged card where a drag state shows it. Built again only when the drag
+  // state changes, not on every unrelated render during a drag
+  const cardLists = (state: DragState | null) => withCardAt(settled, state, cardsById, true);
+  const visible = useMemo(
+    () => withCardAt(settled, here, cardsById, true),
+    [settled, here, cardsById],
+  );
+  const draggedCard = here?.kind === 'card' ? cardsById.get(here.id)?.card : undefined;
   const total = board.columns.reduce((sum, c) => sum + c.cards.length, 0);
   const shown = [...visible.values()].reduce((sum, cards) => sum + cards.length, 0);
+  // The number in a column's heading: all its cards, filter or not, with the dropped and the
+  // dragged card where the screen shows them. The same rule (withCardAt) as for the visible
+  // cards, applied to the full lists; only their lengths are used
+  const allSettled = useMemo(
+    () => withCardAt(new Map(columns.map((c) => [c.id, c.cards])), dropHere, cardsById, false),
+    [columns, dropHere, cardsById],
+  );
+  const allCards = useMemo(
+    () => withCardAt(allSettled, here, cardsById, true),
+    [allSettled, here, cardsById],
+  );
+  const cardCount = (column: ColumnInfo) => allCards.get(column.id)?.length ?? 0;
 
   // The open card is looked up in the board's data on every render, so the dialog always knows
   // the card as the server has it, including that it was deleted (then it is undefined)
-  const openColumn = board.columns.find((c) => c.cards.some((card) => card.id === openCardId));
-  const openCard = openColumn?.cards.find((card) => card.id === openCardId);
+  const open = openCardId ? cardsById.get(openCardId) : undefined;
+
+  // ---- Drag and drop ----
+
+  // In Redux by board (see BoardUiState.moveErrors): the callbacks below are dispatches to the
+  // store, which outlives this component
+  const moveError = useAppSelector((state) => state.boardUi.moveErrors[board.id]);
+  const move = useMove(board.id, {
+    // A move that was not sent because an earlier one failed adds a sentence to that one's
+    // message, instead of replacing it
+    onFailed: (err) =>
+      dispatch(
+        err instanceof MoveSkipped
+          ? movesUndone(board.id)
+          : moveFailed({ boardId: board.id, message: moveErrorMessage(err) }),
+      ),
+    // A move that is over no longer needs its drop place, even if it failed before the screen
+    // saw it in the list of moves on their way
+    onSettled: (done) => dispatch(dropShown(done.dropId)),
+  });
+
+  // Mouse: after 5 px, so a click still opens the card. Touch: after holding 250 ms, so a
+  // swipe still scrolls the board. Keyboard: Space or Enter on a drag handle
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  // The drag as it is now. dnd-kit can call onDragOver and then onDragEnd (a quick flick into
+  // another column) before React has re-rendered, so `here` of this render may be behind
+  function currentDrag(): DragState | null {
+    const state = store.getState().boardUi.drag;
+    return state?.boardId === board.id ? state : null;
+  }
+
+  // Where a dragged card goes: the column it is over and its index among the visible cards
+  // there, with that column's cards as they would be. Over a card of another column it takes
+  // that card's place, as inside one column (that is how sortable lists work: the item under
+  // the pointer moves aside); it goes below only when it is entirely below that card, which
+  // happens under the last card. A softer rule ("below its middle") fought with sortable,
+  // which, still seeing the pointer over that card, moved the card back above it
+  function cardPlace(state: DragState, active: Active, over: Over) {
+    // Usually the drag of the last render, whose lists are built already
+    const lists = state === here ? visible : cardLists(state);
+    const target = dragData(over);
+    const card = cardsById.get(state.id)?.card;
+    if (!card) return null;
+    // Over the dragged card itself: the column it is shown in now. Its own data (columnId)
+    // changes only when React re-renders, and a quick flick can come before that, right after
+    // the card crossed into another column; the old column would put it at that column's end
+    const columnId =
+      target?.kind === 'card'
+        ? over.id === active.id
+          ? columnOf(lists, card.id)
+          : target.columnId
+        : target?.kind === 'column'
+          ? String(over.id)
+          : null;
+    if (!columnId || !lists.has(columnId)) return null;
+
+    if (columnId !== columnOf(lists, card.id)) {
+      const cards = lists.get(columnId) ?? [];
+      let index = cards.length;
+      // A card that a reload has just taken away is not there any more: the end then
+      const overIndex = target?.kind === 'card' ? cards.findIndex((c) => c.id === over.id) : -1;
+      if (overIndex !== -1) {
+        const dragged = active.rect.current.translated;
+        const below = dragged !== null && dragged.top > over.rect.top + over.rect.height;
+        index = overIndex + (below ? 1 : 0);
+      }
+      const placed = placeCard(lists, card, columnId, index).get(columnId) ?? [];
+      return { columnId, index: placed.findIndex((c) => c.id === card.id), cards: placed };
+    }
+
+    // The same column: the place of the card it is over, or where it is
+    const cards = lists.get(columnId) ?? [];
+    const from = cards.findIndex((c) => c.id === card.id);
+    const overIndex =
+      target?.kind === 'card' && over.id !== active.id
+        ? cards.findIndex((c) => c.id === over.id)
+        : -1;
+    const to = overIndex === -1 ? from : overIndex;
+    return { columnId, index: to, cards: moveTo(cards, card.id, to) };
+  }
+
+  function onDragStart({ active, activatorEvent }: DragStartEvent) {
+    const data = dragData(active);
+    if (!data?.sortable) return;
+    dispatch(
+      dragStarted({
+        boardId: board.id,
+        kind: data.kind,
+        id: String(active.id),
+        columnId: data.kind === 'card' ? data.columnId : null,
+        index: data.sortable.index,
+        byKeyboard: activatorEvent instanceof KeyboardEvent,
+      }),
+    );
+  }
+
+  // Only a card that crosses into another column changes the state: it is shown in that
+  // column from now on
+  function onDragOver({ active, over }: DragOverEvent) {
+    const state = currentDrag();
+    if (state?.kind !== 'card' || !over) return;
+    const place = cardPlace(state, active, over);
+    if (!place || place.columnId === state.columnId) return;
+    dispatch(cardDraggedOver({ columnId: place.columnId, index: place.index }));
+  }
+
+  function onDragEnd({ active, over }: DragEndEvent) {
+    const state = currentDrag();
+    if (!state || !over) return dispatch(dragEnded());
+
+    if (state.kind === 'column') {
+      const from = columns.findIndex((c) => c.id === state.id);
+      const to =
+        dragData(over)?.kind === 'column' ? columns.findIndex((c) => c.id === over.id) : from;
+      if (from === -1 || to === -1 || to === from) return dispatch(dragEnded());
+      const afterColumnId = itemAbove(moveTo(columns, state.id, to), to);
+      // The moves it builds on: those on their way now and those on screen (see movesBuiltOn)
+      const columnMove = { kind: 'column' as const, columnId: state.id, afterColumnId };
+      const basedOn = movesBuiltOn(queryClient, board.id, columnMove, pending);
+      const dropId = nextDropId();
+      dispatch(dragDropped({ columnId: null, index: to, dropId }));
+      move.mutate({ ...columnMove, dropId, basedOn });
+      return;
+    }
+
+    // A card. Its place is computed again here, from the state as it is now: the last
+    // onDragOver may not have reached the screen yet. No place: a reload took the card or the
+    // column away
+    const place = cardPlace(state, active, over);
+    if (!place) return dispatch(dragEnded());
+    const afterCardId = itemAbove(place.cards, place.index);
+    // Nothing changed: the same column and the same visible card above it as before the drag.
+    // (Sending the move anyway would be wrong with a filter on: the server would put the card
+    // right after that visible card, in front of hidden cards that were between them)
+    const startColumn = columnOf(settled, state.id);
+    const startCards = settled.get(startColumn ?? '') ?? [];
+    const startAbove = itemAbove(
+      startCards,
+      startCards.findIndex((c) => c.id === state.id),
+    );
+    if (startColumn === place.columnId && startAbove === afterCardId) {
+      return dispatch(dragEnded());
+    }
+    const cardMove = {
+      kind: 'card' as const,
+      cardId: state.id,
+      fromColumnId: startColumn ?? place.columnId,
+      columnId: place.columnId,
+      afterCardId,
+    };
+    const basedOn = movesBuiltOn(queryClient, board.id, cardMove, pending);
+    const dropId = nextDropId();
+    dispatch(dragDropped({ columnId: place.columnId, index: place.index, dropId }));
+    move.mutate({ ...cardMove, dropId, basedOn });
+  }
+
+  // The copy that follows the pointer. The real item stays in the list as a placeholder
+  const draggedColumn = here?.kind === 'column' ? columns.find((c) => c.id === here.id) : undefined;
+  const overlay = draggedCard ? (
+    <div className="card-row drag-overlay">
+      <span className="drag-handle" aria-hidden="true" />
+      <div className="card-tile">
+        <CardTileFace card={draggedCard} assignee={assigneeName(draggedCard, names)} />
+      </div>
+    </div>
+  ) : draggedColumn ? (
+    <div className="column drag-overlay">
+      <h2>
+        {draggedColumn.name}{' '}
+        <span className="muted small">
+          {columnCountText(visible.get(draggedColumn.id) ?? [], cardCount(draggedColumn), filtered)}
+        </span>
+      </h2>
+    </div>
+  ) : null;
 
   return (
     <div className="board stack">
@@ -105,26 +414,52 @@ function Board({ board }: { board: BoardDetails }) {
         shown={shown}
         total={total}
       />
-      <div className="board-columns">
-        {board.columns.map((column) => (
-          <Column
-            key={column.id}
-            boardId={board.id}
-            column={column}
-            cards={visible.get(column.id) ?? []}
-            filtered={filtered}
-            names={names}
-            onDeleted={() => newColumnInput.current?.focus()}
-          />
-        ))}
-        <AddColumn boardId={board.id} inputRef={newColumnInput} />
-      </div>
+      {moveError && (
+        <p className="error" role="alert">
+          {moveError}
+        </p>
+      )}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={boardCollisions}
+        accessibility={{
+          announcements: boardAnnouncements,
+          screenReaderInstructions: boardScreenReaderInstructions,
+        }}
+        onDragStart={onDragStart}
+        onDragOver={onDragOver}
+        onDragEnd={onDragEnd}
+        onDragCancel={() => dispatch(dragEnded())}
+      >
+        <div className="board-columns">
+          <SortableContext
+            items={columns.map((c) => c.id)}
+            strategy={horizontalListSortingStrategy}
+          >
+            {columns.map((column) => (
+              <Column
+                key={column.id}
+                boardId={board.id}
+                column={column}
+                cards={visible.get(column.id) ?? []}
+                count={cardCount(column)}
+                filtered={filtered}
+                names={names}
+                columnDragged={here?.kind === 'column'}
+                onDeleted={() => newColumnInput.current?.focus()}
+              />
+            ))}
+          </SortableContext>
+          <AddColumn boardId={board.id} inputRef={newColumnInput} />
+        </div>
+        <DragOverlay>{overlay}</DragOverlay>
+      </DndContext>
       {openCardId && (
         <CardDialog
           key={openCardId}
           boardId={board.id}
-          card={openCard}
-          columnName={openColumn?.name}
+          card={open?.card}
+          columnName={open?.column.name}
           members={members}
         />
       )}
@@ -200,20 +535,98 @@ function BoardHeader({ board, familyName, cardCount }: BoardHeaderProps) {
   );
 }
 
+// The column whose list has the card, or undefined
+function columnOf(lists: Map<string, CardInfo[]>, cardId: string): string | undefined {
+  for (const [columnId, cards] of lists) if (cards.some((c) => c.id === cardId)) return columnId;
+  return undefined;
+}
+
+// The card lists with the card of a drop or a drag state at its place. A card being dragged
+// inside the column it is shown in is left where it is (`dragging`): dnd-kit shows the new order
+// there until the drop. A dropped card is always placed
+function withCardAt(
+  lists: Map<string, CardInfo[]>,
+  state: DragState | null,
+  cardsById: Map<string, { card: CardInfo }>,
+  dragging: boolean,
+): Map<string, CardInfo[]> {
+  if (state?.kind !== 'card' || !state.columnId) return lists;
+  const card = cardsById.get(state.id)?.card;
+  if (!card) return lists;
+  if (dragging && lists.get(state.columnId)?.some((c) => c.id === card.id)) return lists;
+  return placeCard(lists, card, state.columnId, state.index);
+}
+
+// What a failed move says. The item is back in its place at once, and the board is reloaded in
+// the background (see useMove). The text doesn't claim the board is up to date already: the
+// reload may still be on its way when the message shows
+function moveErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && err.status === 409) {
+    return 'Someone else changed the board, so it went back. Try again on the updated board.';
+  }
+  if (err instanceof ApiError && err.status === 404) {
+    return 'That card or column no longer exists.';
+  }
+  return fromApi(err).form ?? 'Could not move it. Try again.';
+}
+
+// The number in a column's heading: "3", or "1 of 3" while a filter is on
+function columnCountText(visible: CardInfo[], count: number, filtered: boolean): string {
+  return filtered ? `${visible.length} of ${count}` : String(count);
+}
+
+// dnd-kit's listeners for a column head, but not for its controls: a press in a text field
+// (renaming the column) selects text, and a press on Rename or Delete that wobbles by 5 px
+// stays a click instead of becoming a column drag that swallows the click. The drag handle is
+// the exception: it is there to be dragged
+function outsideFields(listeners: DraggableSyntheticListeners): DraggableSyntheticListeners {
+  if (!listeners) return listeners;
+  return Object.fromEntries(
+    Object.entries(listeners).map(([event, listener]) => [
+      event,
+      (e: { target: EventTarget | null }) => {
+        const control = 'input, textarea, select, button:not(.drag-handle)';
+        if (e.target instanceof Element && e.target.closest(control)) return;
+        listener(e);
+      },
+    ]),
+  );
+}
+
 interface ColumnProps {
   boardId: string;
   column: ColumnInfo;
-  // The column's cards that pass the filters, and whether any filter is on
+  // The column's cards that pass the filters, where they are shown now (during a drag too)
   cards: CardInfo[];
+  // All of the column's cards, counted the same way
+  count: number;
   filtered: boolean;
   names: Map<string, string>;
+  // A column is being dragged: cards are not drop targets then
+  columnDragged: boolean;
   onDeleted: () => void;
 }
 
-function Column({ boardId, column, cards, filtered, names, onDeleted }: ColumnProps) {
+function Column({
+  boardId,
+  column,
+  cards,
+  count,
+  filtered,
+  names,
+  columnDragged,
+  onDeleted,
+}: ColumnProps) {
   const renameColumn = useRenameColumn(boardId);
   const deleteColumn = useDeleteColumn(boardId);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const sortable = useSortable({
+    id: column.id,
+    data: { kind: 'column', name: column.name } satisfies DragData,
+    attributes: { roleDescription: 'draggable column' },
+  });
+  // Made again only when dnd-kit's listeners change, not on every render during a drag
+  const headListeners = useMemo(() => outsideFields(sortable.listeners), [sortable.listeners]);
 
   async function onDelete() {
     setDeleteError(null);
@@ -229,9 +642,29 @@ function Column({ boardId, column, cards, filtered, names, onDeleted }: ColumnPr
 
   return (
     // tabIndex -1: not in the Tab order, but focusable from code. The card dialog moves focus
-    // here when the tile that opened it is gone (deleted, or hidden by a filter)
-    <section className="column" aria-label={column.name} data-column-id={column.id} tabIndex={-1}>
-      <div className="column-head">
+    // here when the tile that opened it is gone (deleted, or hidden by a filter).
+    // The section is the column's place in the row of columns (it moves aside while another
+    // column is dragged) and the drop target for cards, an empty column included
+    <section
+      ref={sortable.setNodeRef}
+      style={{
+        transform: CSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      className={sortable.isDragging ? 'column dragging' : 'column'}
+      aria-label={column.name}
+      data-column-id={column.id}
+      tabIndex={-1}
+    >
+      {/* The mouse drags a column by its head; the keyboard only by the handle */}
+      <div className="column-head" {...headListeners}>
+        <button
+          ref={sortable.setActivatorNodeRef}
+          type="button"
+          className="drag-handle"
+          {...sortable.attributes}
+          aria-label={`Move column ${column.name}`}
+        />
         <EditableName
           value={column.name}
           label="Column name"
@@ -241,9 +674,7 @@ function Column({ boardId, column, cards, filtered, names, onDeleted }: ColumnPr
         >
           <h2>
             {column.name}{' '}
-            <span className="muted small">
-              {filtered ? `${cards.length} of ${column.cards.length}` : column.cards.length}
-            </span>
+            <span className="muted small">{columnCountText(cards, count, filtered)}</span>
           </h2>
         </EditableName>
         <button
@@ -262,12 +693,20 @@ function Column({ boardId, column, cards, filtered, names, onDeleted }: ColumnPr
         </p>
       )}
 
-      <ul className="cards">
-        {cards.map((card) => (
-          <CardTile key={card.id} card={card} assignee={assigneeName(card, names)} />
-        ))}
-      </ul>
-      {filtered && cards.length === 0 && column.cards.length > 0 && (
+      <SortableContext items={cards.map((c) => c.id)} strategy={verticalListSortingStrategy}>
+        <ul className="cards">
+          {cards.map((card) => (
+            <CardTile
+              key={card.id}
+              card={card}
+              assignee={assigneeName(card, names)}
+              column={column}
+              columnDragged={columnDragged}
+            />
+          ))}
+        </ul>
+      </SortableContext>
+      {filtered && cards.length === 0 && count > 0 && (
         <p className="muted small">No matching cards</p>
       )}
 
@@ -283,47 +722,145 @@ function assigneeName(card: CardInfo, names: Map<string, string>): string | null
   return names.get(card.assigneeId) ?? 'Assigned';
 }
 
-// A card on the board. The whole tile is a button that opens the card dialog: the open card is
-// interface state, so the click only dispatches an action to Redux
-function CardTile({ card, assignee }: { card: CardInfo; assignee: string | null }) {
+interface CardTileProps {
+  card: CardInfo;
+  assignee: string | null;
+  // The column the card is shown in now
+  column: ColumnInfo;
+  columnDragged: boolean;
+}
+
+// The card whose tile had the focus when React removed it, for its new tile mounted in the
+// same commit (see CardTile). Module state: the two tiles are different components
+let focusFollows: { cardId: string; handle: boolean } | null = null;
+
+// A card on the board: a drag handle and a button that opens the card dialog (the open card is
+// interface state, so the click only dispatches an action to Redux). The mouse drags the card
+// by the whole tile; dnd-kit swallows the click that ends a drag, so a drag doesn't open the
+// card. The keyboard drags it by the handle only: Space and Enter on the tile open the card
+function CardTile({ card, assignee, column, columnDragged }: CardTileProps) {
   const dispatch = useAppDispatch();
   const button = useRef<HTMLButtonElement>(null);
-  // A tile that disappears while it has focus (its card was deleted, or a filter now hides it,
-  // often right after the card dialog gave focus back to it) hands focus to its column.
-  // Otherwise focus would fall to <body>, and a keyboard user would start again from the top.
-  // A layout effect's cleanup runs before React removes the element, while it still has focus
+  const sortable = useSortable({
+    id: card.id,
+    data: {
+      kind: 'card',
+      title: card.title,
+      columnId: column.id,
+      columnName: column.name,
+    } satisfies DragData,
+    // While a column is dragged, cards are not where it can be dropped. boardCollisions skips
+    // them anyway, but the keyboard's next place (sortableKeyboardCoordinates) is picked among
+    // all enabled drop targets: with cards enabled, an arrow key could aim at a card instead of
+    // the next column
+    disabled: { draggable: false, droppable: columnDragged },
+    attributes: { roleDescription: 'draggable card' },
+  });
+  const store = useAppStore();
+  // Read in the cleanup below, which runs later than this render
+  const dragging = useRef(false);
+  dragging.current = sortable.isDragging;
+  const handle = useRef<HTMLButtonElement>(null);
+  // A tile that disappears while it (or its handle) has focus hands focus to its column:
+  // otherwise focus would fall to <body>, and a keyboard user would start again from the top.
+  // That happens when its card was deleted, or a filter now hides it (often right after the
+  // card dialog gave focus back to it). When the card only moved to another column (a failed
+  // move put it back, a reload brought it elsewhere), React makes a new tile for it there in
+  // the same commit, and that tile takes the focus on (focusFollows, below).
+  // A layout effect's cleanup runs before React removes the element, while it still has focus,
+  // and before the new tiles' layout effects. Not for the dragged card: it only moves to
+  // another column, and focusing the old one would scroll the board in the middle of the drag
   useLayoutEffect(() => {
     const el = button.current;
+    const handleEl = handle.current;
     return () => {
-      if (el && document.activeElement === el) {
-        el.closest<HTMLElement>('[data-column-id]')?.focus();
-      }
+      const focused = document.activeElement;
+      if (!el || dragging.current || (focused !== el && focused !== handleEl)) return;
+      focusFollows = { cardId: card.id, handle: focused === handleEl };
+      // Only for this commit: a tile of this card mounted later doesn't take the focus
+      queueMicrotask(() => (focusFollows = null));
+      el.closest<HTMLElement>('[data-column-id]')?.focus();
     };
-  }, []);
-  // Compared as "YYYY-MM-DD" strings: both are days, no time zones involved
-  const overdue = card.dueDate !== null && card.dueDate < today();
+  }, [card.id]);
+  // The dragged card moves to another column during a keyboard drag: React takes its <li> out
+  // of the old column and puts a new one into the new column, and the focused handle goes with
+  // the old one, leaving focus on <body>. The new tile takes the focus back to its handle, so a
+  // screen reader stays on the card (preventScroll: dnd-kit scrolls the board itself)
+  // One function for the whole life of the tile: React calls a new ref function on every
+  // render with null and then the element, and dnd-kit would see no handle in between
+  const { setActivatorNodeRef } = sortable;
+  const handleRef = useCallback(
+    (el: HTMLButtonElement | null) => {
+      setActivatorNodeRef(el);
+      handle.current = el;
+    },
+    [setActivatorNodeRef],
+  );
+  useLayoutEffect(() => {
+    // The old tile of this card had the focus a moment ago (see above): the same element
+    // gets it here, the handle or the tile
+    if (focusFollows?.cardId === card.id) {
+      const target = focusFollows.handle ? handle.current : button.current;
+      focusFollows = null;
+      target?.focus({ preventScroll: true });
+      return;
+    }
+    // Only in a keyboard drag: after a mouse drag, Enter on the focused handle would start a
+    // keyboard drag where the user expects the tile (which had the focus) to open the card
+    const drag = store.getState().boardUi.drag;
+    const byKeyboard = drag?.id === card.id && drag.byKeyboard;
+    if (dragging.current && byKeyboard && document.activeElement === document.body) {
+      handle.current?.focus({ preventScroll: true });
+    }
+  }, [card.id, store]);
   return (
-    <li>
+    <li
+      ref={sortable.setNodeRef}
+      style={{
+        transform: CSS.Translate.toString(sortable.transform),
+        transition: sortable.transition,
+      }}
+      className={sortable.isDragging ? 'card-row dragging' : 'card-row'}
+      {...sortable.listeners}
+    >
+      <button
+        ref={handleRef}
+        type="button"
+        className="drag-handle"
+        {...sortable.attributes}
+        aria-label={`Move card ${card.title}`}
+      />
       <button
         ref={button}
         type="button"
         className="card-tile"
         onClick={() => dispatch(cardOpened(card.id))}
       >
-        <span className="card-title">{card.title}</span>
-        {(assignee || card.dueDate) && (
-          <span className="card-meta small">
-            {assignee && <span>{assignee}</span>}
-            {card.dueDate && (
-              <span className={overdue ? 'error' : 'muted'}>
-                {overdue ? 'Overdue: ' : 'Due '}
-                <time dateTime={card.dueDate}>{formatDueDate(card.dueDate)}</time>
-              </span>
-            )}
-          </span>
-        )}
+        <CardTileFace card={card} assignee={assignee} />
       </button>
     </li>
+  );
+}
+
+// What a tile shows; also the copy under the pointer during a drag
+function CardTileFace({ card, assignee }: { card: CardInfo; assignee: string | null }) {
+  // Compared as "YYYY-MM-DD" strings: both are days, no time zones involved
+  const overdue = card.dueDate !== null && card.dueDate < today();
+  return (
+    <>
+      <span className="card-title">{card.title}</span>
+      {(assignee || card.dueDate) && (
+        <span className="card-meta small">
+          {assignee && <span>{assignee}</span>}
+          {card.dueDate && (
+            <span className={overdue ? 'error' : 'muted'}>
+              {overdue ? 'Overdue: ' : 'Due '}
+              <time dateTime={card.dueDate}>{formatDueDate(card.dueDate)}</time>
+            </span>
+          )}
+        </span>
+      )}
+    </>
   );
 }
 

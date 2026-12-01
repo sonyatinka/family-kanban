@@ -122,9 +122,20 @@ export async function addCard(page: Page, column: string, title: string) {
   await region.getByRole('button', { name: 'Cancel' }).click();
 }
 
-// A card tile on the board (the <li> that holds the button)
+// A card tile on the board (the <li> that holds the buttons)
 export function tile(page: Page, title: string) {
   return page.getByRole('listitem').filter({ hasText: title });
+}
+
+// The tile's button that opens the card dialog, for the card with exactly this title ("Milk"
+// does not find "Milk bread"). The <li> also has the drag handle, a button without text (its
+// dots come from CSS), so the button with the title in its text is the tile
+export function tileButton(page: Page, title: string) {
+  return page
+    .getByRole('listitem')
+    .filter({ has: page.getByText(title, { exact: true }) })
+    .getByRole('button')
+    .filter({ hasText: title });
 }
 
 // For data the UI cannot make or check, the test calls the API itself. The access token lives
@@ -173,6 +184,23 @@ export async function holdRequests(
   return release;
 }
 
+// One board as the server keeps it, through the API (the shape tests need from it)
+export interface BoardViaApi {
+  columns: { name: string; cards: { id: string; title: string }[] }[];
+}
+
+export async function boardViaApi(
+  request: APIRequestContext,
+  accessToken: string,
+  boardId: string,
+): Promise<BoardViaApi> {
+  const res = await request.get(`/api/boards/${boardId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  expect(res.ok()).toBe(true);
+  return (await res.json()) as BoardViaApi;
+}
+
 // The id of a card on a board, found by its title through the API (the screen doesn't show ids)
 export async function cardIdViaApi(
   request: APIRequestContext,
@@ -180,12 +208,21 @@ export async function cardIdViaApi(
   boardId: string,
   title: string,
 ): Promise<string> {
-  const res = await request.get(`/api/boards/${boardId}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  expect(res.ok()).toBe(true);
-  const board = (await res.json()) as { columns: { cards: { id: string; title: string }[] }[] };
+  const board = await boardViaApi(request, accessToken, boardId);
   const card = board.columns.flatMap((c) => c.cards).find((c) => c.title === title);
   expect(card, `card "${title}"`).toBeDefined();
   return card!.id;
+}
+
+// ---- Drag and drop (stage 2, step 5) ----
+
+// The board as the server keeps it: column names with the card titles in their order. Keyed by
+// name, so it is for boards whose columns have different names (two columns may share one)
+export async function boardOrderViaApi(
+  request: APIRequestContext,
+  accessToken: string,
+  boardId: string,
+): Promise<Record<string, string[]>> {
+  const board = await boardViaApi(request, accessToken, boardId);
+  return Object.fromEntries(board.columns.map((c) => [c.name, c.cards.map((card) => card.title)]));
 }
