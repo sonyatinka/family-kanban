@@ -15,13 +15,13 @@ The full roadmap is in `plan.txt`. Stage 1 (users and family) is done, in small 
 5. ✅ Invite links with a token and expiry (one-time, parents only, 1/7/30 days); a person can be in several families.
 6. ✅ Frontend: login and sign-up pages, protected routes (part 1: API client with token refresh, TanStack Router, login, sign-up, logout; part 2: family screen with TanStack Query).
 
-**Stage 2 (boards, columns and cards) is in progress:**
+Stage 2 (boards, columns and cards) is done:
 
 1. ✅ Tables `boards`, `board_columns`, `cards` (migration `0005`); boards API.
 2. ✅ Columns and cards API, moving cards and columns (fractional indexing).
 3. ✅ Swagger docs at `/api/docs`, built from the Zod schemas.
 4. ✅ Frontend: boards list, board screen, card dialog; Redux Toolkit for the board's UI state.
-5. Drag and drop (dnd-kit) with optimistic updates (implemented, being checked).
+5. ✅ Drag and drop (dnd-kit) with optimistic updates.
 
 Decisions for stage 2: any family member may do everything (roles come in stage 3); a new board gets the columns "To do", "In progress", "Done"; a column with cards can't be deleted (409); a card's due date is a `date` without time; a card has one assignee or none, and the assignee must be a member of the board's family.
 
