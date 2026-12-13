@@ -1,6 +1,6 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
-import { DB, type Database } from '../db/db.module';
+import { DB, type Database, type Tx } from '../db/db.module';
 import { boardColumns, boards, cards, familyMembers } from '../db/schema';
 
 // Finds a board, a column or a card for a user who is a member of its family. Each lookup is
@@ -11,8 +11,9 @@ import { boardColumns, boards, cards, familyMembers } from '../db/schema';
 export class BoardAccess {
   constructor(@Inject(DB) private readonly db: Database) {}
 
-  async board(boardId: string, userId: string) {
-    const [row] = await this.db
+  // Pass tx to check inside a transaction, in its snapshot
+  async board(boardId: string, userId: string, db: Database | Tx = this.db) {
+    const [row] = await db
       .select({ board: boards })
       .from(boards)
       .innerJoin(familyMembers, this.member(userId))

@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
-import { ApiError } from '../api/client';
-import { invitePreviewQuery, useAcceptInvite } from '../api/invites';
+import { invitePreviewQuery, isDeadInvite, useAcceptInvite } from '../api/invites';
 import { formatDateTime } from './format';
 import { fromApi } from './formErrors';
 import { roleLabel } from './roles';
@@ -22,6 +21,8 @@ export function InvitePage() {
     try {
       family = await accept.mutateAsync();
     } catch (err) {
+      // The link stopped working: useAcceptInvite reloads the preview, which says so
+      if (isDeadInvite(err)) return;
       return setError(fromApi(err).form ?? 'Could not join the family.');
     }
     void navigate({ to: '/families/$familyId', params: { familyId: family.id } });
@@ -31,7 +32,7 @@ export function InvitePage() {
 
   if (!preview.data) {
     // The API answers 404 for every link that doesn't work, whatever the reason
-    const dead = preview.error instanceof ApiError && preview.error.status === 404;
+    const dead = isDeadInvite(preview.error);
     return (
       <div className="card stack">
         <p className="error">
@@ -39,7 +40,8 @@ export function InvitePage() {
         </p>
         {dead ? (
           <p className="muted">
-            It may have expired, been used or been revoked. Ask for a new link.
+            It may have expired, been used or been revoked. Ask for a new link. If you have just
+            joined, the family is on your home page.
           </p>
         ) : (
           <button onClick={() => void preview.refetch()}>Try again</button>

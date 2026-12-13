@@ -12,10 +12,15 @@ export class ZodValidationPipe<T extends z.ZodType> implements PipeTransform<unk
     const result = this.schema.safeParse(value);
     if (result.success) return result.data;
 
+    const { formErrors, fieldErrors } = z.flattenError(result.error);
     const body: ValidationErrorResponse = {
       statusCode: 400,
-      message: 'Validation failed',
-      errors: z.flattenError(result.error).fieldErrors as Record<string, string[] | undefined>,
+      // Issues of the body as a whole (an array or a string instead of an object) belong to no
+      // field, so they go into the message: otherwise the client gets empty errors and no reason
+      message: formErrors.length
+        ? `Validation failed: ${formErrors.join('; ')}`
+        : 'Validation failed',
+      errors: fieldErrors as Record<string, string[] | undefined>,
     };
     throw new BadRequestException(body);
   }

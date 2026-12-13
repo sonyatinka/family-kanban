@@ -16,6 +16,7 @@ import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { CurrentUser, Public, type AuthUser } from './auth.decorators';
 import { AuthService, type AuthResult } from './auth.service';
+import { REFRESH_TTL_HOURS } from './refresh-tokens.service';
 
 const REFRESH_COOKIE = 'refresh_token';
 
@@ -123,9 +124,11 @@ export class AuthController {
 
   // passthrough: true means Nest still sends the returned value; we only add the cookie
   private withCookie(res: Response, result: AuthResult): AuthResponse {
+    // A lifetime (Max-Age): the browser counts it from when it got the cookie. Express also adds
+    // an Expires date from the API's clock, but browsers that know Max-Age ignore it (RFC 6265)
     res.cookie(REFRESH_COOKIE, result.refreshToken.token, {
       ...this.cookieOptions,
-      expires: result.refreshToken.expiresAt,
+      maxAge: REFRESH_TTL_HOURS * 60 * 60 * 1000,
     });
     return result.body;
   }

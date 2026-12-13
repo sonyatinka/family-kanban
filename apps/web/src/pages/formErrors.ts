@@ -22,5 +22,8 @@ export function fromApi(err: unknown): FormErrors {
     const hasFields = Object.keys(err.fieldErrors).length > 0;
     return { fields: err.fieldErrors, form: hasFields ? null : err.message };
   }
+  // Most likely fetch failed (no network, the API is down). It could also be a bug in our code:
+  // log it, so a bug doesn't hide behind the network message
+  console.error(err);
   return { fields: {}, form: 'Cannot reach the server. Check your connection and try again.' };
 }

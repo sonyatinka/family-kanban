@@ -6,7 +6,7 @@ import type {
   InviteSummary,
 } from '@family/shared';
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from './client';
+import { api, ApiError } from './client';
 import { familiesQuery, rememberFamily } from './families';
 
 // Query keys:
@@ -58,6 +58,11 @@ export const invitePreviewQuery = (token: string) =>
     staleTime: 0,
   });
 
+// The API answers 404 for every invite that doesn't work (unknown, used, revoked, expired)
+export function isDeadInvite(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
+}
+
 export function useAcceptInvite(token: string) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -65,6 +70,14 @@ export function useAcceptInvite(token: string) {
       api<FamilyDetails>(`/invites/${encodeURIComponent(token)}/accept`, { method: 'POST' }),
     // Like creating a family: the response is the joined family
     onSuccess: (family) => rememberFamily(queryClient, family),
+    // A 404: the link stopped working after its preview loaded (someone else used it, or it
+    // was revoked or expired). Load the preview again without the old data (a refetch would
+    // keep showing it), so the page says the link does not work instead of offering "Join"
+    onError: (err) => {
+      if (isDeadInvite(err)) {
+        void queryClient.resetQueries({ queryKey: invitePreviewQuery(token).queryKey });
+      }
+    },
     // The list of my families has changed. Reloaded after an error too: the request may have
     // reached the server, and only the answer was lost on the way
     onSettled: () => {

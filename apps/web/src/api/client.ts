@@ -41,7 +41,9 @@ export function currentSession(): number {
 }
 
 function setSession(next: AuthResponse | null) {
-  if (next) leftOnPurpose = false;
+  // A session that starts (a login, or a restore after a reload) ends "left on purpose"; a
+  // refresh of the running one doesn't, so a refresh that ends during a logout can't undo it
+  if (next && !session) leftOnPurpose = false;
   if ((next?.user.id ?? null) !== (session?.user.id ?? null)) sessionNumber++;
   session = next;
   listeners.forEach((l) => l());
@@ -63,7 +65,11 @@ async function toApiError(res: Response): Promise<ApiError> {
     message?: unknown;
     errors?: ValidationErrorResponse['errors'];
   } | null;
-  const message = typeof body?.message === 'string' ? body.message : `HTTP ${res.status}`;
+  // No message of ours: a 5xx without JSON comes from the Vite proxy while the API is down or
+  // restarting. A form shows this text, so it says what happened instead of "HTTP 502"
+  const fallback =
+    res.status >= 500 ? 'The server is unavailable. Try again later.' : `HTTP ${res.status}`;
+  const message = typeof body?.message === 'string' ? body.message : fallback;
   return new ApiError(res.status, message, body?.errors);
 }
 
@@ -71,14 +77,22 @@ async function toApiError(res: Response): Promise<ApiError> {
 // React StrictMode runs the startup effect twice in development. Without sharing, each would
 // send its own refresh with the same token, and the server would see a reused token.
 let refreshing: Promise<AuthResponse | null> | null = null;
+// The logout in progress (see logout)
+let loggingOut: Promise<void> | null = null;
 
 // Exchanges the refresh cookie for a new session. Resolves to null if there is no valid
-// session (the user has to log in); rejects only on a network error.
+// session (a 401: the user has to log in). Rejects on a network error or any other status:
+// a 5xx while the API restarts (the Vite proxy answers 502/500 then) says nothing about the
+// session, so the session is kept and the caller shows an error instead of the login page.
 export function refreshSession(): Promise<AuthResponse | null> {
+  // A refresh during a logout would bring the session back (see logout). It waits for the
+  // logout instead: no session if it worked, a normal refresh if it failed
+  if (loggingOut) return loggingOut.then(() => null, refreshSession);
   refreshing ??= (async () => {
     try {
       // Same origin through the Vite proxy, so the browser sends the cookie by itself
       const res = await fetch('/api/auth/refresh', { method: 'POST' });
+      if (!res.ok && res.status !== 401) throw await toApiError(res);
       const next = res.ok ? ((await res.json()) as AuthResponse) : null;
       setSession(next);
       return next;
@@ -128,12 +142,28 @@ export async function register(data: RegisterRequest): Promise<void> {
   setSession(await api<AuthResponse>('/auth/register', { method: 'POST', body: data }));
 }
 
-export async function logout(): Promise<void> {
-  try {
-    await api<void>('/auth/logout', { method: 'POST' });
-  } finally {
-    // Forget the session even if the request failed: the user asked to log out
+// Logs out on the server first. If that fails (network, 5xx), the session stays and the
+// promise rejects: the httpOnly refresh cookie can only be revoked by the server, so forgetting
+// the session here would only look like a logout, and a reload (or the next person at a shared
+// computer) would be logged in again.
+export function logout(): Promise<void> {
+  loggingOut ??= (async () => {
+    // Set first: if the refresh awaited below ends the session (a 401), the guard must still
+    // treat it as a deliberate logout, with no ?redirect= to this user's page
     leftOnPurpose = true;
-    setSession(null);
-  }
+    try {
+      // A refresh in flight rotates the cookie: wait for it, so the logout carries the newest
+      // cookie, and its answer can't bring the session back after the logout
+      await refreshing?.catch(() => null);
+      await api<void>('/auth/logout', { method: 'POST' });
+      setSession(null);
+    } catch (err) {
+      // Still logged in: a later expiry of this session is not a deliberate logout
+      if (session) leftOnPurpose = false;
+      throw err;
+    } finally {
+      loggingOut = null;
+    }
+  })();
+  return loggingOut;
 }

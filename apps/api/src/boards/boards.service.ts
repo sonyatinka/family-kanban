@@ -53,14 +53,15 @@ export class BoardsService {
 
   // A board with its columns and cards, both sorted by position
   async get(boardId: string, userId: string): Promise<BoardDetails> {
-    const board = await this.access.board(boardId, userId);
-
-    // Columns and cards are read in one REPEATABLE READ transaction, so both queries see the
-    // database at the same moment. In READ COMMITTED (the default) each query has its own
-    // snapshot: a column created and a card moved into it between the two queries would give
-    // a card whose column isn't in the list, and the card would silently drop out of the answer
-    const { columns, cardRows } = await this.db.transaction(
+    // The board (with the access check), its columns and cards are read in one REPEATABLE READ
+    // transaction, so all queries see the database at the same moment. In READ COMMITTED (the
+    // default) each query has its own snapshot: a column created and a card moved into it
+    // between the two queries would give a card whose column isn't in the list, and the card
+    // would silently drop out of the answer. A board deleted before the snapshot is a 404, not
+    // its name with no columns
+    const { board, columns, cardRows } = await this.db.transaction(
       async (tx) => {
+        const board = await this.access.board(boardId, userId, tx);
         const columns = await tx
           .select()
           .from(boardColumns)
@@ -73,7 +74,7 @@ export class BoardsService {
           .innerJoin(boardColumns, eq(boardColumns.id, cards.columnId))
           .where(eq(boardColumns.boardId, boardId))
           .orderBy(asc(cards.position));
-        return { columns, cardRows };
+        return { board, columns, cardRows };
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
     );

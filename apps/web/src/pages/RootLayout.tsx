@@ -1,16 +1,29 @@
 import { Outlet } from '@tanstack/react-router';
 import { useState } from 'react';
-import { logout } from '../api/client';
+import { currentSession, logout } from '../api/client';
 import { useUser } from '../api/useUser';
 
 export function RootLayout() {
   const user = useUser();
   const [leaving, setLeaving] = useState(false);
+  // The session whose logout failed (currentSession()). The layout stays mounted for the whole
+  // app, so a plain flag would also show the error after the session ends: to the next person
+  // who logs in on this tab, or to the same person in a new session
+  const [failedFor, setFailedFor] = useState<number | null>(null);
 
   async function onLogout() {
     setLeaving(true);
-    // After logout the session is null, and the route guard sends the user to /login
-    await logout().finally(() => setLeaving(false));
+    setFailedFor(null);
+    try {
+      // After logout the session is null, and the route guard sends the user to /login
+      await logout();
+    } catch {
+      // The server didn't revoke the session, so the user is still logged in (see logout).
+      // The session as it is now: the refresh logout() waited for may have changed it
+      setFailedFor(currentSession());
+    } finally {
+      setLeaving(false);
+    }
   }
 
   return (
@@ -20,7 +33,12 @@ export function RootLayout() {
         {user && (
           <span className="topbar-user">
             <span className="muted">{user.name}</span>
-            <button className="link" onClick={onLogout} disabled={leaving}>
+            {failedFor === currentSession() && (
+              <span className="error small" role="alert">
+                Could not log out. Try again.
+              </span>
+            )}
+            <button className="link" onClick={() => void onLogout()} disabled={leaving}>
               Log out
             </button>
           </span>

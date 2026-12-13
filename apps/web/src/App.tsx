@@ -3,7 +3,7 @@ import { RouterProvider } from '@tanstack/react-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Provider as ReduxProvider } from 'react-redux';
 import { forgetMoves } from './api/boards';
-import { currentSession, getUser, refreshSession, subscribe } from './api/client';
+import { ApiError, currentSession, getUser, refreshSession, subscribe } from './api/client';
 import { queryClient } from './api/queryClient';
 import { router } from './router';
 import { boardUiReset } from './store/boardUiSlice';
@@ -21,7 +21,19 @@ export function App() {
     setState({ kind: 'loading' });
     refreshSession()
       .then(() => setState({ kind: 'ready' }))
-      .catch(() => setState({ kind: 'error', message: 'Cannot reach the server' }));
+      // An answer from the server (a 5xx: the API without its database, or the Vite proxy while
+      // the API is down) has its own message; only a failed fetch (a TypeError) means no server
+      // at all. Anything else (an answer that isn't JSON, a bug) is logged, not called a network
+      // problem
+      .catch((err: unknown) => {
+        let message = 'Cannot reach the server. Is the API running?';
+        if (err instanceof ApiError) message = err.message;
+        else if (!(err instanceof TypeError)) {
+          console.error(err);
+          message = 'Something went wrong while starting the app.';
+        }
+        setState({ kind: 'error', message });
+      });
   }, []);
   useEffect(start, [start]);
 
@@ -61,7 +73,7 @@ export function App() {
   if (state.kind === 'error') {
     return (
       <div className="center stack">
-        <p className="error">{state.message}. Is the API running?</p>
+        <p className="error">{state.message}</p>
         <button onClick={start}>Try again</button>
       </div>
     );

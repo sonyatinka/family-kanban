@@ -98,10 +98,19 @@ const registerRoute = createRoute({
 
 // ?redirect= comes from the URL, and anyone can craft a link. Only same-site paths are allowed,
 // otherwise /login?redirect=https://evil.example would send the user to a phishing site
-// right after a real login (an open redirect). "//evil.example" is also an external URL.
+// right after a real login (an open redirect). "//evil.example" is also an external URL, and so
+// is "/\t/evil.example": the browser drops tabs and newlines from a URL. So the target is parsed
+// the way the browser parses it, and only the parsed path of our own origin is used. Parsing
+// also resolves dot segments: "/.//evil.example" becomes the path "//evil.example", which would
+// be external again (TanStack Router blocks such a redirect with an error), so it goes to '/'.
 function safeRedirect(target: string | undefined): string {
-  if (target && target.startsWith('/') && !target.startsWith('//') && !target.startsWith('/\\')) {
-    return target;
+  if (!target) return '/';
+  try {
+    const url = new URL(target, window.location.origin);
+    const path = url.pathname + url.search + url.hash;
+    if (url.origin === window.location.origin && !path.startsWith('//')) return path;
+  } catch {
+    // Not a URL at all
   }
   return '/';
 }

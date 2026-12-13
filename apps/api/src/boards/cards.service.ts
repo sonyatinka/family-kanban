@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, gt, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, ne, sql } from 'drizzle-orm';
 import { generateKeyBetween } from 'fractional-indexing';
 import type {
   CardInfo,
@@ -74,7 +74,8 @@ export class CardsService {
     // Drizzle leaves out keys whose value is undefined; null sets NULL
     const [updated] = await this.db
       .update(cards)
-      .set({ ...data, updatedAt: new Date() })
+      // The database's clock, like created_at (defaultNow()): the API's clock may drift from it
+      .set({ ...data, updatedAt: sql`now()` })
       .where(eq(cards.id, cardId))
       .returning();
     if (!updated) throw new NotFoundException('Card not found');
@@ -132,7 +133,7 @@ export class CardsService {
           .set({
             columnId: target.id,
             position: generateKeyBetween(after, next?.position ?? null),
-            updatedAt: new Date(),
+            updatedAt: sql`now()`,
           })
           .where(eq(cards.id, cardId))
           .returning();

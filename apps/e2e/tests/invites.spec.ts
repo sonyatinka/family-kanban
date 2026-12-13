@@ -105,6 +105,31 @@ test('16. a used link and a revoked link do not work', async ({ page, browser, b
   await latePage.context().close();
 });
 
+test('25. a link that stops working while its page is open shows that on Join', async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await signUpWithFamily(page, 'The Testers');
+  const link = await createInviteLink(page, 'child');
+  const kidPage = await anotherPerson(browser, baseURL);
+  await signUp(kidPage, newUser('Test Kid'));
+  await kidPage.goto(link);
+  await expect(kidPage.getByRole('heading', { name: 'Join The Testers' })).toBeVisible();
+
+  // The parent revokes the link while the kid's page shows it
+  const rows = invitesCard(page).getByRole('listitem');
+  await rows.getByRole('button', { name: 'Revoke' }).click();
+  await expect(rows).toHaveCount(0);
+
+  await kidPage.getByRole('button', { name: 'Join family' }).click();
+
+  // Not an error next to a "Join" button that would fail again and again
+  await expect(kidPage.getByText('This invite link does not work.')).toBeVisible();
+  await expect(kidPage.getByRole('button', { name: 'Join family' })).toBeHidden();
+  await kidPage.context().close();
+});
+
 test('17. a member of the family is told so and cannot use its link', async ({ page }) => {
   await signUpWithFamily(page, 'The Testers');
   const link = await createInviteLink(page, 'child');

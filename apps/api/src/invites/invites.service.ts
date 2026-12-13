@@ -21,14 +21,13 @@ import { DB, type Database } from '../db/db.module';
 import { families, familyInvites, familyMembers, users } from '../db/schema';
 import { FamiliesService } from '../families/families.service';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 // Every wrong token gets the same answer: unknown, used, revoked and expired invites can't be
 // told apart, so a token tells nothing unless it is a working one
 const INVITE_NOT_FOUND = 'Invite not found or no longer valid';
 
 // An invite that still works: not accepted, not revoked, not expired. now() is the
-// database's clock, the same one that filled created_at
+// database's clock, the same one that filled created_at and expires_at (create() computes the
+// expiry in SQL, not with the API's Date.now(): the two clocks can drift apart)
 function isActive() {
   return and(
     isNull(familyInvites.usedAt),
@@ -54,12 +53,23 @@ export class InvitesService {
   ): Promise<CreatedInvite> {
     await this.requireParent(familyId, userId);
     const token = randomToken();
-    const expiresAt = new Date(Date.now() + data.expiresInDays * DAY_MS);
     const [invite] = await this.db
       .insert(familyInvites)
-      .values({ familyId, tokenHash: sha256(token), role: data.role, createdBy: userId, expiresAt })
-      .returning({ id: familyInvites.id });
-    return { id: invite.id, token, role: data.role, expiresAt: expiresAt.toISOString() };
+      .values({
+        familyId,
+        tokenHash: sha256(token),
+        role: data.role,
+        createdBy: userId,
+        // Hours, not days: in SQL "N days" are calendar days, 23 or 25 hours across a DST change
+        expiresAt: sql`now() + make_interval(hours => ${data.expiresInDays * 24})`,
+      })
+      .returning({ id: familyInvites.id, expiresAt: familyInvites.expiresAt });
+    return {
+      id: invite.id,
+      token,
+      role: data.role,
+      expiresAt: invite.expiresAt.toISOString(),
+    };
   }
 
   // The family's invites that still work, newest first

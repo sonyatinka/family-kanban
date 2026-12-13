@@ -80,8 +80,9 @@ jobs:
       - name: Lint
         run: pnpm lint
 
+      # The whole repo, the same files `pnpm format` writes (.prettierignore excludes the rest)
       - name: Prettier
-        run: pnpm exec prettier --check apps packages CLAUDE.md .github
+        run: pnpm exec prettier --check .
 
       # Smart App Control only exists on the Windows development machine; here Playwright's
       # own Chromium is fine (playwright.config.ts picks it when CI is set)

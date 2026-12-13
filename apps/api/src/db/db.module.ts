@@ -10,6 +10,9 @@ export const DB = 'DB';
 
 export type Database = NodePgDatabase<typeof schema>;
 
+// A Drizzle transaction: inside db.transaction every query must go through tx
+export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
+
 // Global: imported once in AppModule, and DB is available in every feature module
 @Global()
 @Module({

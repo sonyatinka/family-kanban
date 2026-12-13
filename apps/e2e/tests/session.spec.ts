@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { logIn, newUser, signUp, signUpWithFamily } from './helpers';
 
 // Logout, and another user on the same browser tab
@@ -57,4 +57,157 @@ test('12. a guest who opens a family page logs in and lands on that page', async
   await expect(page).toHaveURL(familyPath);
   await expect(page.getByRole('heading', { name: 'The Testers' })).toBeVisible();
   await expect(page.getByText(`${user.name} (you)`)).toBeVisible();
+});
+
+test('22. a failed logout keeps the user logged in and says so', async ({ page }) => {
+  const user = newUser();
+  await signUp(page, user);
+
+  // Only the server can revoke the httpOnly refresh cookie. Had the app "logged out" anyway, a
+  // reload would log the same user in again
+  await page.route('**/api/auth/logout', (route) => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: 'Log out' }).click();
+
+  await expect(page.getByRole('alert')).toHaveText('Could not log out. Try again.');
+  await expect(page.getByRole('heading', { name: `Hi, ${user.name}` })).toBeVisible();
+
+  // Once more, now the request goes through
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page).toHaveURL('/login');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  await expect(page).toHaveURL('/login');
+});
+
+test('23. a logout during a session refresh waits for it and stays logged out', async ({
+  page,
+}) => {
+  await signUpWithFamily(page, 'The Testers');
+  const { refreshSent, release } = await refreshOnTheWayHome(page, 'server');
+
+  // Record the order: the logout must go only after the refresh has answered. Otherwise it
+  // carries the old cookie and revokes nothing, and the refresh's answer, arriving later,
+  // brings the session back
+  const events: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/auth/logout')) events.push('logout sent');
+  });
+  page.on('response', (r) => {
+    if (r.url().endsWith('/api/auth/refresh')) events.push('refresh answered');
+  });
+
+  await page.getByRole('link', { name: '← Home' }).click();
+  await refreshSent;
+  await page.getByRole('button', { name: 'Log out' }).click();
+  release();
+
+  await expect(page).toHaveURL('/login');
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  expect(events).toEqual(['refresh answered', 'logout sent']);
+  // The newest cookie was revoked: a reload doesn't log the user in again
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  await expect(page).toHaveURL('/login');
+});
+
+test('26. a failed logout is not reported to the next user of the tab', async ({ page }) => {
+  await signUpWithFamily(page, 'The Testers');
+  await page.route('**/api/auth/logout', (route) => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Could not log out. Try again.');
+
+  // Later the session expires without a logout, and someone else logs in on this tab
+  const { release } = await refreshOnTheWayHome(page, 401);
+  release();
+  await page.getByRole('link', { name: '← Home' }).click();
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  const next = newUser('Next User');
+  await page.getByRole('link', { name: 'Sign up' }).click();
+  await page.getByLabel('Name').fill(next.name);
+  await page.getByLabel('Email').fill(next.email);
+  await page.getByLabel('Password').fill(next.password);
+  await page.getByRole('button', { name: 'Sign up' }).click();
+
+  await expect(page.getByRole('heading', { name: `Hi, ${next.name}` })).toBeVisible();
+  await expect(page.getByRole('alert')).toBeHidden();
+});
+
+test('27. a logout whose awaited refresh ends the session still lands on plain /login', async ({
+  page,
+}) => {
+  await signUpWithFamily(page, 'The Testers');
+  // The refresh finds no session (401) while the logout waits for it
+  const { refreshSent, release } = await refreshOnTheWayHome(page, 401);
+  await page.getByRole('link', { name: '← Home' }).click();
+  await refreshSent;
+  await page.getByRole('button', { name: 'Log out' }).click();
+  release();
+
+  // A deliberate logout: no ?redirect= to this user's page for the next person
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  await expect(page).toHaveURL('/login');
+});
+
+// Going to the home page from the family page runs the status check. It gets a 401 (as if the
+// access token expired), so the app refreshes the session. The refresh's answer is held back
+// until release(): 'server' sends the refresh to the server (which rotates the cookie at once)
+// and holds its real answer, 401 answers "no session" instead.
+async function refreshOnTheWayHome(page: Page, answer: 'server' | 401) {
+  await page.route(
+    '**/api/health',
+    (route) => route.fulfill({ status: 401, json: { message: 'Unauthorized' } }),
+    { times: 1 },
+  );
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  let reachedServer!: () => void;
+  const refreshSent = new Promise<void>((resolve) => (reachedServer = resolve));
+  await page.route(
+    '**/api/auth/refresh',
+    async (route) => {
+      const response = answer === 'server' ? await route.fetch() : undefined;
+      reachedServer();
+      await held;
+      if (response) await route.fulfill({ response });
+      else await route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
+    },
+    { times: 1 },
+  );
+  return { refreshSent, release };
+}
+
+test('24. a ?redirect= that turns into another site leads home', async ({ page }) => {
+  const user = newUser();
+  await signUp(page, user);
+
+  // "/<tab>/example.com": the browser drops the tab and reads "//example.com", another site.
+  // "/.//example.com": the dot segment goes away when the URL is parsed, leaving the same
+  for (const redirect of ['%2F%09%2Fexample.com', '%2F.%2F%2Fexample.com']) {
+    await page.getByRole('button', { name: 'Log out' }).click();
+    await expect(page).toHaveURL('/login');
+    await page.goto(`/login?redirect=${redirect}`);
+    await logIn(page, user);
+
+    await expect(page.getByRole('heading', { name: `Hi, ${user.name}` })).toBeVisible();
+    await expect(page).toHaveURL('/');
+  }
+});
+
+test('28. a failed logout is not reported again when the same user logs in anew', async ({
+  page,
+}) => {
+  const { user } = await signUpWithFamily(page, 'The Testers');
+  await page.route('**/api/auth/logout', (route) => route.abort(), { times: 1 });
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page.getByRole('alert')).toHaveText('Could not log out. Try again.');
+
+  // The session expires, and the same person logs in again: a new session, no old error
+  const { release } = await refreshOnTheWayHome(page, 401);
+  release();
+  await page.getByRole('link', { name: '← Home' }).click();
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  await logIn(page, user);
+
+  await expect(page.getByRole('heading', { name: `Hi, ${user.name}` })).toBeVisible();
+  await expect(page.getByRole('alert')).toBeHidden();
 });

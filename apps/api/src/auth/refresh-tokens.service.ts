@@ -1,26 +1,27 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
 import { randomToken, sha256 } from '../common/tokens';
-import { DB, type Database } from '../db/db.module';
+import { DB, type Database, type Tx } from '../db/db.module';
 import { refreshTokens } from '../db/schema';
 
 // How long a refresh token lives. Every refresh issues a new one, so an active user is never
-// logged out, while a forgotten device is logged out after 30 days.
-export const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// logged out, while a forgotten device is logged out after 30 days. Counted in hours: in SQL
+// "N days" are calendar days of the session time zone, 23 or 25 hours across a DST change.
+export const REFRESH_TTL_HOURS = 30 * 24;
 
 // Window in which reuse of a just-revoked token counts as a race, not theft: two tabs
 // (or React StrictMode's double effect) refresh at the same time, one request wins, and the
 // others arrive with the old token milliseconds later.
-const REUSE_GRACE_MS = 10_000;
+const REUSE_GRACE_SECONDS = 10;
 
+// The cookie's lifetime is REFRESH_TTL_HOURS too, as a Max-Age, so no expiry date is returned
 export interface IssuedRefreshToken {
   token: string;
-  expiresAt: Date;
 }
 
-// A Drizzle transaction: inside db.transaction every query must go through tx
-type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
-
+// Times in refresh_tokens are set and compared by the database's clock only (now()). The API's
+// Date.now() is another clock: Postgres in Docker (a WSL2 VM on Windows) drifts from the host,
+// for example after sleep, and mixing the two would shift the expiry and the reuse window.
 @Injectable()
 export class RefreshTokensService {
   private readonly logger = new Logger(RefreshTokensService.name);
@@ -81,22 +82,29 @@ export class RefreshTokensService {
   // else has a copy (a stolen cookie). We can't tell who of the two is the attacker, so we revoke
   // all of the user's tokens: both have to log in again, and only the owner can.
   private async handleReuse(hash: string): Promise<void> {
-    const row = await this.db.query.refreshTokens.findFirst({
-      where: eq(refreshTokens.tokenHash, hash),
-    });
-    if (!row?.revokedAt) return; // unknown or simply expired token
+    const [row] = await this.db
+      .select({
+        userId: refreshTokens.userId,
+        justRevoked: sql<boolean>`${refreshTokens.revokedAt} > now() - make_interval(secs => ${REUSE_GRACE_SECONDS})`,
+      })
+      .from(refreshTokens)
+      .where(and(eq(refreshTokens.tokenHash, hash), isNotNull(refreshTokens.revokedAt)));
+    if (!row) return; // unknown or simply expired token
     // Revoked just now: most likely a parallel request from the same client. The request still
     // gets a 401 (the token is used up); the window grants no access, it only avoids logging the
-    // user out everywhere. App and database clocks are on one machine; in a cluster compare in SQL.
-    if (Date.now() - row.revokedAt.getTime() < REUSE_GRACE_MS) return;
+    // user out everywhere
+    if (row.justRevoked) return;
     this.logger.warn(`Refresh token reuse detected, user ${row.userId}`);
     await this.revokeAll(row.userId);
   }
 
   private async insert(db: Database | Tx, userId: string): Promise<IssuedRefreshToken> {
     const token = randomToken();
-    const expiresAt = new Date(Date.now() + REFRESH_TTL_MS);
-    await db.insert(refreshTokens).values({ userId, tokenHash: sha256(token), expiresAt });
-    return { token, expiresAt };
+    await db.insert(refreshTokens).values({
+      userId,
+      tokenHash: sha256(token),
+      expiresAt: sql`now() + make_interval(hours => ${REFRESH_TTL_HOURS})`,
+    });
+    return { token };
   }
 }

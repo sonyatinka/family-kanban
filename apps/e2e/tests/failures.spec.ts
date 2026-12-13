@@ -62,3 +62,50 @@ test('9. the home page shows an error with "Try again" and recovers', async ({ p
   await expect(page.getByRole('heading', { name: 'Create your family' })).toBeVisible();
   await expect(page.getByText('Could not load your families.')).toBeHidden();
 });
+
+test('21. a server error on the session refresh shows an error, not the login page', async ({
+  page,
+}) => {
+  const user = newUser();
+  await signUp(page, user);
+
+  // The API is restarting: the Vite proxy answers 502. That says nothing about the session,
+  // only a 401 means "log in again"
+  await page.route('**/api/auth/refresh', (route) =>
+    route.fulfill({ status: 502, body: 'Bad gateway' }),
+  );
+  await page.reload();
+
+  await expect(page.getByText('The server is unavailable. Try again later.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeHidden();
+
+  // No answer at all: the network failed
+  await page.unroute('**/api/auth/refresh');
+  await page.route('**/api/auth/refresh', (route) => route.abort());
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Cannot reach the server. Is the API running?')).toBeVisible();
+
+  await page.unroute('**/api/auth/refresh');
+  await page.getByRole('button', { name: 'Try again' }).click();
+
+  // The refresh cookie was kept: the user is still logged in
+  await expect(page.getByRole('heading', { name: `Hi, ${user.name}` })).toBeVisible();
+});
+
+test('29. a proxy error without a message reads "server unavailable", not "HTTP 502"', async ({
+  page,
+}) => {
+  await signUp(page, newUser());
+  // The API is down: the Vite proxy answers with a bare 502, no JSON of ours
+  await page.route('**/api/families', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 502, body: 'Bad gateway' })
+      : route.continue(),
+  );
+
+  await page.getByLabel('Family name').fill('The Testers');
+  await page.getByRole('button', { name: 'Create family' }).click();
+
+  await expect(page.getByText('The server is unavailable. Try again later.')).toBeVisible();
+  await expect(page.getByText('HTTP 502')).toBeHidden();
+});

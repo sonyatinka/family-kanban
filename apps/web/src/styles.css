@@ -76,7 +76,9 @@ a {
 }
 .topbar-user {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 12px;
   align-items: center;
 }
 
