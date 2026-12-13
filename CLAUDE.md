@@ -52,7 +52,7 @@ docker-compose.yml               Postgres 17 + Redis 7, with healthchecks and na
 
 ## Commands
 
-Run these from the repo root. You need Node 20 or newer, pnpm and Docker.
+Run these from the repo root. You need Node 22.12 or newer (the API loads the ESM-only `fractional-indexing` with `require()`), pnpm and Docker.
 
 **Use pnpm 11, not 12, on this machine.** Windows Smart App Control is enforced here. pnpm 12 ships an unsigned native `pnpm.exe`, which SAC blocks ("An Application Control policy has blocked this file"). pnpm 11 is JavaScript run by the signed `node.exe`, so it works. The unsigned native parts of the project (esbuild, rollup, argon2) currently pass thanks to their cloud reputation. If something new gets blocked, check the `Microsoft-Windows-CodeIntegrity/Operational` event log (events 3033 and 3077).
 

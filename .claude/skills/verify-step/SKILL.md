@@ -24,7 +24,7 @@ pnpm exec prettier --check apps packages CLAUDE.md
 
 - If Prettier complains about files you changed, run `pnpm exec prettier --write <those files>` and check again.
 - Don't pass `.http` or `.env*` files to Prettier explicitly: it has no parser for them and errors. In a directory run it skips them silently, which is fine.
-- `prettier --check .` (whole repo) currently also flags `.claude/settings.json` and the hand-written pages in `docs/` (quiz and theory). These are expected and not yours to reformat unless the user asks.
+- CI runs `prettier --check .` on the whole repo, so run that too before a commit. `.prettierignore` skips `.claude/settings*.json` (Claude Code writes them in its own format), and Prettier skips the gitignored `docs/`. A file you haven't committed yet can pass locally while the committed version fails on CI: when CI's Prettier step fails, check a clean clone (`git clone` into the scratchpad, then run Prettier there).
 
 ## 3. Database (only if `apps/api/src/db/schema.ts` changed)
 

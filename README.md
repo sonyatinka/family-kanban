@@ -19,7 +19,7 @@ family-kanban/
 
 ## Prerequisites
 
-- Node.js 20 or newer
+- Node.js 22.12 or newer
 - pnpm 11: `npm install -g pnpm@11`
 - Docker Desktop (or Docker Engine with Compose)
 

@@ -7,3 +7,6 @@ apps/api/drizzle
 
 # Playwright output
 test-results
+
+# Written by Claude Code itself when permissions are added, in its own format
+.claude/settings*.json
