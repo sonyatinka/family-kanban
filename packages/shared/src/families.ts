@@ -1,11 +1,8 @@
 import { z } from 'zod';
+import { requiredText } from './text';
 
 export const createFamilySchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, 'Enter a family name')
-    .max(100, 'Family name must be at most 100 characters'),
+  name: requiredText('Family name', 100, 'Enter a family name'),
 });
 
 export type CreateFamilyRequest = z.infer<typeof createFamilySchema>;

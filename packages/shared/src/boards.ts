@@ -1,23 +1,16 @@
 import { z } from 'zod';
+import { freeText, requiredText } from './text';
 
 // Creating and renaming a board take the same body
 export const boardNameSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, 'Enter a board name')
-    .max(100, 'Board name must be at most 100 characters'),
+  name: requiredText('Board name', 100, 'Enter a board name'),
 });
 
 export type BoardNameRequest = z.infer<typeof boardNameSchema>;
 
 // Creating and renaming a column take the same body
 export const columnNameSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, 'Enter a column name')
-    .max(50, 'Column name must be at most 50 characters'),
+  name: requiredText('Column name', 50, 'Enter a column name'),
 });
 
 export type ColumnNameRequest = z.infer<typeof columnNameSchema>;
@@ -29,17 +22,25 @@ export const moveColumnSchema = z.object({
 
 export type MoveColumnRequest = z.infer<typeof moveColumnSchema>;
 
-const cardTitle = z
-  .string()
-  .trim()
-  .min(1, 'Enter a title')
-  .max(200, 'Title must be at most 200 characters');
-const cardDescription = z.string().trim().max(5000, 'Description must be at most 5000 characters');
+const cardTitle = requiredText('Title', 200, 'Enter a title');
+const cardDescription = freeText('Description', 5000);
 // A member of the board's family (checked by the server), or null for nobody
 const cardAssignee = z.uuid({ error: 'Invalid assignee' }).nullable();
-// ISO 8601 calendar day, "2026-11-30": unambiguous and sorts as text in date order.
-// The web app shows it in a human format; Zod also rejects days like 2026-02-30
-const cardDueDate = z.iso.date({ error: 'Enter a date as YYYY-MM-DD' }).nullable();
+
+// The range of due dates. A due date in the past is fine (an overdue task), so the bounds are
+// fixed and wide: they catch a mistyped year ("0026", "2206"), and the year 0000, which Zod
+// accepts but Postgres has no such year. Never narrow them: the card form validates the whole
+// card, so a saved card with a date outside the new range could no longer be edited
+export const DUE_DATE_MIN = '2000-01-01';
+export const DUE_DATE_MAX = '2099-12-31';
+
+// ISO 8601 calendar day, "2026-11-30": unambiguous and sorts as text in date order, so the
+// range check compares strings. The web app shows it in a human format; Zod also rejects
+// days like 2026-02-30
+const cardDueDate = z.iso
+  .date({ error: 'Enter a date as YYYY-MM-DD' })
+  .refine((d) => d >= DUE_DATE_MIN && d <= DUE_DATE_MAX, 'Enter a date between 2000 and 2099')
+  .nullable();
 
 export const createCardSchema = z.object({
   title: cardTitle,

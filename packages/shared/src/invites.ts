@@ -7,7 +7,10 @@ export const INVITE_LIFETIMES_DAYS = [1, 7, 30] as const;
 // POST /api/families/:familyId/invites
 export const createInviteSchema = z.object({
   role: familyRoleSchema,
-  expiresInDays: z.literal(INVITE_LIFETIMES_DAYS, { error: 'Choose 1, 7 or 30 days' }),
+  // The message is built from the list, so it stays right when the list changes
+  expiresInDays: z.literal(INVITE_LIFETIMES_DAYS, {
+    error: `Choose ${INVITE_LIFETIMES_DAYS.slice(0, -1).join(', ')} or ${INVITE_LIFETIMES_DAYS.at(-1)} days`,
+  }),
 });
 
 export type CreateInviteRequest = z.infer<typeof createInviteSchema>;

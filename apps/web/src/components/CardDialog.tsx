@@ -1,4 +1,6 @@
 import {
+  DUE_DATE_MAX,
+  DUE_DATE_MIN,
   updateCardSchema,
   type CardInfo,
   type FamilyMemberInfo,
@@ -330,6 +332,10 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
               type="date"
               name="dueDate"
               value={dueDate}
+              // Limit the browser's date picker to the range the schema accepts. The form has
+              // noValidate, so a typed date outside it still gets our message, not the browser's
+              min={DUE_DATE_MIN}
+              max={DUE_DATE_MAX}
               onChange={(e) => setDueDate(e.target.value)}
               {...invalidProps('dueDate')}
             />

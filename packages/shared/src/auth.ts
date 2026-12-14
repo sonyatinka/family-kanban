@@ -1,11 +1,21 @@
 import { z } from 'zod';
+import { requiredText } from './text';
 
 // Schemas are the shared contract: the API validates request bodies with them, the web app
 // (step 6) validates forms. The type is inferred from the schema (z.infer), so the check
 // and the type can't drift apart.
 
-// Normalize the email before checking it: ' Anna@Mail.ru ' and 'anna@mail.ru' are one user
-const email = z.string().trim().toLowerCase().pipe(z.email('Invalid email'));
+// Normalize the email before checking it: ' Anna@Mail.ru ' and 'anna@mail.ru' are one user.
+// 254 characters is the longest address mail can deliver to (RFC 5321). The limit also keeps
+// the value small enough for the unique index: Postgres rejects a btree entry of more than
+// about 2700 bytes, and an email can't hold multi-byte characters, so 254 characters are
+// 254 bytes. It is checked before the format, so a huge string never reaches the regex
+const email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254, 'Email must be at most 254 characters')
+  .pipe(z.email('Invalid email'));
 
 // The upper limit is a sane bound for a form, not an argon2 requirement: argon2 first
 // compresses the password with Blake2b, so length barely affects the cost. (bcrypt is
@@ -18,7 +28,7 @@ const password = z
 export const registerSchema = z.object({
   email,
   password,
-  name: z.string().trim().min(1, 'Enter your name').max(100, 'Name must be at most 100 characters'),
+  name: requiredText('Name', 100, 'Enter your name'),
 });
 
 // No minimum length on login: the rules may have changed since the user signed up
