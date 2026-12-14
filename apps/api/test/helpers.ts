@@ -143,3 +143,22 @@ export async function joinFamily(
   expectStatus(await call('POST', `/invites/${invite.token}/accept`, { token: user.token }), 200);
   return user;
 }
+
+// Everything a request in a family could change, as the parent sees it: the family with its
+// members, its boards (a board created by someone who shouldn't could show only here), the
+// board with its columns and cards, and the invites. Compare it before and after requests
+// that must change nothing
+export async function familyState(family: {
+  parent: { token: string };
+  familyId: string;
+  boardId: string;
+}) {
+  const token = family.parent.token;
+  const urls = [
+    `/families/${family.familyId}`,
+    `/families/${family.familyId}/boards`,
+    `/boards/${family.boardId}`,
+    `/families/${family.familyId}/invites`,
+  ];
+  return Promise.all(urls.map(async (url) => expectStatus(await call('GET', url, { token }), 200)));
+}

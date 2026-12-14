@@ -1,4 +1,4 @@
-import { Controller, Delete, HttpCode, Param, Patch, Post } from '@nestjs/common';
+import { Controller, Delete, HttpCode, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import {
   cardInfoSchema,
@@ -10,13 +10,19 @@ import {
   type MoveCardRequest,
   type UpdateCardRequest,
 } from '@family/shared';
+import { Requires, Resource } from '../access/access.decorators';
+import type { CardResource, ColumnResource } from '../access/resources';
 import { CurrentUser, type AuthUser } from '../auth/auth.decorators';
-import { uuidParam } from '../common/uuid-param';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { CardsService } from './cards.service';
 
-// Adding a card to a column
+// A child or a guest may change only cards they created or that are assigned to them
+const NOT_MINE = 'I am a child or a guest, and the card is neither mine nor assigned to me';
+// For a child or a guest the write itself checks that the card is still theirs
+const CHANGED = 'For a child or a guest: the card was deleted or reassigned meanwhile';
+
+// Adding a card to a column: any member of the family
 @ApiTags('cards')
 @Controller('columns/:columnId/cards')
 export class ColumnCardsController {
@@ -24,6 +30,7 @@ export class ColumnCardsController {
 
   // POST /api/columns/:columnId/cards → 201, the new card at the end of the column
   @Post()
+  @Requires('card.create', 'columnId')
   @ApiDoc({
     summary: 'Add a card at the end of the column',
     status: 201,
@@ -36,14 +43,14 @@ export class ColumnCardsController {
   })
   create(
     @CurrentUser() user: AuthUser,
-    @Param('columnId', uuidParam('Invalid column id')) columnId: string,
+    @Resource('column') column: ColumnResource,
     @ZodBody(createCardSchema) body: CreateCardRequest,
   ): Promise<CardInfo> {
-    return this.cards.create(columnId, user.id, body);
+    return this.cards.create(column, user.id, body);
   }
 }
 
-// One card, addressed by its own id (the service checks the board's family)
+// One card, addressed by its own id (the access check finds the board's family)
 @ApiTags('cards')
 @Controller('cards')
 export class CardsController {
@@ -51,6 +58,7 @@ export class CardsController {
 
   // PATCH /api/cards/:cardId → the card; only the sent fields change, null clears a field
   @Patch(':cardId')
+  @Requires('card.edit', 'cardId')
   @ApiDoc({
     summary: 'Change a card',
     description:
@@ -59,20 +67,23 @@ export class CardsController {
     returns: cardInfoSchema,
     errors: {
       400: 'Invalid card id or fields; the assignee is not in the family (errors.assigneeId)',
+      403: NOT_MINE,
       404: 'No such card, or I am not in its family',
+      409: CHANGED,
     },
   })
   update(
     @CurrentUser() user: AuthUser,
-    @Param('cardId', uuidParam('Invalid card id')) cardId: string,
+    @Resource('card') card: CardResource,
     @ZodBody(updateCardSchema) body: UpdateCardRequest,
   ): Promise<CardInfo> {
-    return this.cards.update(cardId, user.id, body);
+    return this.cards.update(card, user.id, body);
   }
 
   // POST /api/cards/:cardId/move → 200, the card in its new column and position
   @Post(':cardId/move')
   @HttpCode(200)
+  @Requires('card.edit', 'cardId')
   @ApiDoc({
     summary: 'Move a card into a column, after another card or first',
     description: 'The server computes the new position key; the client only says where.',
@@ -80,30 +91,34 @@ export class CardsController {
     returns: cardInfoSchema,
     errors: {
       400: 'Invalid id, or the card is placed after itself',
+      403: NOT_MINE,
       404: 'No such card, or the column is not on the same board',
-      409: 'afterCardId is not in the target column (reload the board), or the board is busy',
+      409: `afterCardId is not in the target column (reload the board), or the board is busy. ${CHANGED}`,
     },
   })
   move(
     @CurrentUser() user: AuthUser,
-    @Param('cardId', uuidParam('Invalid card id')) cardId: string,
+    @Resource('card') card: CardResource,
     @ZodBody(moveCardSchema) body: MoveCardRequest,
   ): Promise<CardInfo> {
-    return this.cards.move(cardId, user.id, body);
+    return this.cards.move(card, user.id, body);
   }
 
   // DELETE /api/cards/:cardId → 204
   @Delete(':cardId')
   @HttpCode(204)
+  @Requires('card.edit', 'cardId')
   @ApiDoc({
     summary: 'Delete a card',
     status: 204,
-    errors: { 400: 'Invalid card id', 404: 'No such card, or I am not in its family' },
+    errors: {
+      400: 'Invalid card id',
+      403: NOT_MINE,
+      404: 'No such card, or I am not in its family',
+      409: CHANGED,
+    },
   })
-  remove(
-    @CurrentUser() user: AuthUser,
-    @Param('cardId', uuidParam('Invalid card id')) cardId: string,
-  ): Promise<void> {
-    return this.cards.remove(cardId, user.id);
+  remove(@CurrentUser() user: AuthUser, @Resource('card') card: CardResource): Promise<void> {
+    return this.cards.remove(card, user.id);
   }
 }

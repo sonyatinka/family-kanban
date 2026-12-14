@@ -5,6 +5,7 @@ import {
   boardSetup,
   call,
   expectStatus,
+  familyState,
   fieldErrors,
   joinFamily,
   register,
@@ -12,7 +13,7 @@ import {
   type Method,
 } from './helpers';
 
-// Who may reach what. Stage 3 step 2 adds the role rules to these tests
+// Who may reach what from outside the family. What each role may do inside it is in roles.test.ts
 
 type Case = [Method, string, unknown, string];
 
@@ -62,24 +63,6 @@ async function familySetup() {
     201,
   );
   return { ...setup, inviteId: invite.id };
-}
-
-// Everything the routes above could change, as the parent sees it: the family with its
-// members, its boards (a board created by an outsider would show here, not in the board
-// below), the board with its columns and cards, and the invites
-async function familyState(family: {
-  parent: { token: string };
-  familyId: string;
-  boardId: string;
-}) {
-  const token = family.parent.token;
-  const urls = [
-    `/families/${family.familyId}`,
-    `/families/${family.familyId}/boards`,
-    `/boards/${family.boardId}`,
-    `/families/${family.familyId}/invites`,
-  ];
-  return Promise.all(urls.map(async (url) => expectStatus(await call('GET', url, { token }), 200)));
 }
 
 describe('a user outside the family', () => {

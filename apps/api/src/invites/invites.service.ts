@@ -1,6 +1,5 @@
 import {
   ConflictException,
-  ForbiddenException,
   Inject,
   Injectable,
   InternalServerErrorException,
@@ -15,6 +14,7 @@ import type {
   InvitePreview,
   InviteSummary,
 } from '@family/shared';
+import type { FamilyResource } from '../access/resources';
 import { isUniqueViolation, pgError } from '../common/pg-errors';
 import { randomToken, sha256 } from '../common/tokens';
 import { DB, type Database } from '../db/db.module';
@@ -45,18 +45,20 @@ export class InvitesService {
     private readonly families: FamiliesService,
   ) {}
 
+  // Creating, listing and revoking invites is for parents only: @Requires('invite.manage') in the
+  // controller checks it and passes the family in
+
   // A parent creates a one-time link. The token is returned once and stored only as a hash
   async create(
-    familyId: string,
+    family: FamilyResource,
     userId: string,
     data: CreateInviteRequest,
   ): Promise<CreatedInvite> {
-    await this.requireParent(familyId, userId);
     const token = randomToken();
     const [invite] = await this.db
       .insert(familyInvites)
       .values({
-        familyId,
+        familyId: family.familyId,
         tokenHash: sha256(token),
         role: data.role,
         createdBy: userId,
@@ -73,8 +75,7 @@ export class InvitesService {
   }
 
   // The family's invites that still work, newest first
-  async list(familyId: string, userId: string): Promise<InviteSummary[]> {
-    await this.requireParent(familyId, userId);
+  async list(family: FamilyResource): Promise<InviteSummary[]> {
     const rows = await this.db
       .select({
         id: familyInvites.id,
@@ -85,7 +86,7 @@ export class InvitesService {
       })
       .from(familyInvites)
       .innerJoin(users, eq(users.id, familyInvites.createdBy))
-      .where(and(eq(familyInvites.familyId, familyId), isActive()))
+      .where(and(eq(familyInvites.familyId, family.familyId), isActive()))
       .orderBy(desc(familyInvites.createdAt));
     return rows.map((r) => ({
       ...r,
@@ -95,8 +96,7 @@ export class InvitesService {
   }
 
   // The link stops working. A used invite can't be revoked: the person is already in the family
-  async revoke(familyId: string, inviteId: string, userId: string): Promise<void> {
-    await this.requireParent(familyId, userId);
+  async revoke(family: FamilyResource, inviteId: string): Promise<void> {
     const revoked = await this.db
       .update(familyInvites)
       .set({ revokedAt: sql`now()` })
@@ -104,7 +104,7 @@ export class InvitesService {
         and(
           eq(familyInvites.id, inviteId),
           // The invite must belong to this family: a parent can't revoke other families' invites
-          eq(familyInvites.familyId, familyId),
+          eq(familyInvites.familyId, family.familyId),
           isNull(familyInvites.usedAt),
           isNull(familyInvites.revokedAt),
         ),
@@ -161,13 +161,5 @@ export class InvitesService {
       throw new InternalServerErrorException();
     }
     return this.families.getForMember(familyId, userId);
-  }
-
-  // Only parents manage invites. A non-member gets 404, as everywhere for families,
-  // so family ids can't be probed. Full role-based permissions come in stage 3.
-  private async requireParent(familyId: string, userId: string): Promise<void> {
-    const role = await this.families.getRole(familyId, userId);
-    if (!role) throw new NotFoundException('Family not found');
-    if (role !== 'parent') throw new ForbiddenException('Only parents can manage invites');
   }
 }

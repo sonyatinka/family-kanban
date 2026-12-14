@@ -5,19 +5,20 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, desc, eq, gt, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, ne, or, sql } from 'drizzle-orm';
 import { generateKeyBetween } from 'fractional-indexing';
-import type {
-  CardInfo,
-  CreateCardRequest,
-  MoveCardRequest,
-  UpdateCardRequest,
-  ValidationErrorResponse,
+import {
+  PERMISSIONS,
+  type CardInfo,
+  type CreateCardRequest,
+  type MoveCardRequest,
+  type UpdateCardRequest,
+  type ValidationErrorResponse,
 } from '@family/shared';
+import { Resources, type CardResource, type ColumnResource } from '../access/resources';
 import { DB, type Database } from '../db/db.module';
 import { cards } from '../db/schema';
 import { FamiliesService } from '../families/families.service';
-import { BoardAccess } from './board-access';
 import { toCardInfo } from './mappers';
 import {
   CARD_COLUMN_FK,
@@ -26,17 +27,21 @@ import {
   withPositionRetry,
 } from './positions';
 
+const BOARD_CHANGED = 'The board has changed, reload it';
+
+// The access check (@Requires in the controllers) has found the column or card already and
+// checked the caller's role: a child or a guest gets here only with their own card
 @Injectable()
 export class CardsService {
   constructor(
     @Inject(DB) private readonly db: Database,
-    private readonly access: BoardAccess,
+    private readonly resources: Resources,
     private readonly families: FamiliesService,
   ) {}
 
   // A new card goes to the end of the column
-  async create(columnId: string, userId: string, data: CreateCardRequest): Promise<CardInfo> {
-    const column = await this.access.column(columnId, userId);
+  async create(column: ColumnResource, userId: string, data: CreateCardRequest): Promise<CardInfo> {
+    const columnId = column.column.id;
     await this.requireAssignee(column.familyId, data.assigneeId);
     try {
       return await withPositionRetry(CARD_POSITION_UNIQUE, async () => {
@@ -66,48 +71,46 @@ export class CardsService {
   }
 
   // Changes only the fields that were sent. An empty body changes nothing
-  async update(cardId: string, userId: string, data: UpdateCardRequest): Promise<CardInfo> {
-    const card = await this.access.card(cardId, userId);
-    if (Object.values(data).every((v) => v === undefined)) return toCardInfo(card);
-    if (data.assigneeId !== undefined) await this.requireAssignee(card.familyId, data.assigneeId);
+  async update(target: CardResource, userId: string, data: UpdateCardRequest): Promise<CardInfo> {
+    if (Object.values(data).every((v) => v === undefined)) return toCardInfo(target.card);
+    if (data.assigneeId !== undefined) {
+      await this.requireAssignee(target.familyId, data.assigneeId);
+    }
 
     // Drizzle leaves out keys whose value is undefined; null sets NULL
     const [updated] = await this.db
       .update(cards)
       // The database's clock, like created_at (defaultNow()): the API's clock may drift from it
       .set({ ...data, updatedAt: sql`now()` })
-      .where(eq(cards.id, cardId))
+      .where(this.stillAllowed(target, userId))
       .returning();
-    if (!updated) throw new NotFoundException('Card not found');
+    if (!updated) throw this.gone(target);
     return toCardInfo(updated);
   }
 
-  async remove(cardId: string, userId: string): Promise<void> {
-    await this.access.card(cardId, userId);
-    await this.db.delete(cards).where(eq(cards.id, cardId));
+  async remove(target: CardResource, userId: string): Promise<void> {
+    const deleted = await this.db
+      .delete(cards)
+      .where(this.stillAllowed(target, userId))
+      .returning({ id: cards.id });
+    // A parent deleting a card someone else has just deleted: the card is gone either way
+    if (deleted.length === 0 && this.grant(target) === 'own') throw this.gone(target);
   }
 
   // Puts the card into a column of the same board, after another card or first (afterCardId
   // null). The key goes between that card and the next one, read now, so a card someone else
   // has put there in the meantime is taken into account
-  async move(cardId: string, userId: string, data: MoveCardRequest): Promise<CardInfo> {
-    // Two independent lookups, in parallel: one round trip to the database instead of two.
-    // allSettled, not all: Promise.all rejects with whichever lookup fails first, so an outsider
-    // got "Card not found" or "Column not found" depending on timing. The card (the resource in
-    // the URL) is reported first
-    const [cardLookup, targetLookup] = await Promise.allSettled([
-      this.access.card(cardId, userId),
-      this.access.column(data.columnId, userId),
-    ]);
-    if (cardLookup.status === 'rejected') throw cardLookup.reason;
-    if (targetLookup.status === 'rejected') throw targetLookup.reason;
-    const card = cardLookup.value;
-    const target = targetLookup.value;
+  async move(target: CardResource, userId: string, data: MoveCardRequest): Promise<CardInfo> {
+    const cardId = target.card.id;
+    // The card from the URL was checked by the guard; the column from the body is checked here.
+    // A column of another family is "not found", like a missing one
+    const column = await this.resources.column(data.columnId, userId);
     // Moving between boards isn't a feature: a column of another board is "not found" here
-    if (target.boardId !== card.boardId) throw new NotFoundException('Column not found');
+    if (column.column.boardId !== target.boardId) throw new NotFoundException('Column not found');
     const { afterCardId } = data;
     if (afterCardId === cardId)
       throw new BadRequestException("A card can't be placed after itself");
+    const columnId = column.column.id;
 
     try {
       return await withPositionRetry(CARD_POSITION_UNIQUE, async () => {
@@ -116,9 +119,9 @@ export class CardsService {
           const [row] = await this.db
             .select({ position: cards.position })
             .from(cards)
-            .where(and(eq(cards.id, afterCardId), eq(cards.columnId, target.id)));
+            .where(and(eq(cards.id, afterCardId), eq(cards.columnId, columnId)));
           // Moved or deleted meanwhile: the client's picture of the board is stale
-          if (!row) throw new ConflictException('The board has changed, reload it');
+          if (!row) throw new ConflictException(BOARD_CHANGED);
           after = row.position;
         }
         // The next card after that place, not counting the card being moved
@@ -127,7 +130,7 @@ export class CardsService {
           .from(cards)
           .where(
             and(
-              eq(cards.columnId, target.id),
+              eq(cards.columnId, columnId),
               ne(cards.id, cardId),
               after === null ? undefined : gt(cards.position, after),
             ),
@@ -138,18 +141,41 @@ export class CardsService {
         const [moved] = await this.db
           .update(cards)
           .set({
-            columnId: target.id,
+            columnId,
             position: generateKeyBetween(after, next?.position ?? null),
             updatedAt: sql`now()`,
           })
-          .where(eq(cards.id, cardId))
+          .where(this.stillAllowed(target, userId))
           .returning();
-        if (!moved) throw new NotFoundException('Card not found');
+        if (!moved) throw this.gone(target);
         return toCardInfo(moved);
       });
     } catch (err) {
       throw notFoundOnForeignKey(err, CARD_COLUMN_FK, 'Column not found');
     }
+  }
+
+  private grant(target: CardResource) {
+    return PERMISSIONS['card.edit'].grants[target.role];
+  }
+
+  // The WHERE of a write to the card. For a child or a guest it also checks that the card is
+  // still theirs: the guard checked it a moment ago, but a parent may have reassigned the card
+  // since, and a check followed by a separate write would let the write through
+  private stillAllowed(target: CardResource, userId: string) {
+    const own =
+      this.grant(target) === 'own'
+        ? or(eq(cards.createdBy, userId), eq(cards.assigneeId, userId))
+        : undefined;
+    return and(eq(cards.id, target.card.id), own);
+  }
+
+  // The write matched no row: the card was deleted, or (for a child or a guest) it is no longer
+  // theirs. One query can't tell which, and either way the client's board is out of date
+  private gone(target: CardResource) {
+    return this.grant(target) === 'own'
+      ? new ConflictException(BOARD_CHANGED)
+      : new NotFoundException('Card not found');
   }
 
   // The assignee must be a member of the board's family. The error has the same shape as a

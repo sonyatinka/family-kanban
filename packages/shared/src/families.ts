@@ -7,7 +7,7 @@ export const createFamilySchema = z.object({
 
 export type CreateFamilyRequest = z.infer<typeof createFamilySchema>;
 
-// Role in a particular family. Role-based permissions come in stage 3.
+// Role in a particular family. What each role may do is in permissions.ts.
 // A schema, not only a type: the invite form and the API validate the chosen role with it
 export const familyRoleSchema = z.enum(['parent', 'child', 'guest'], { error: 'Choose a role' });
 

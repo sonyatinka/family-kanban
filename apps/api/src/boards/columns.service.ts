@@ -8,9 +8,9 @@ import {
 import { and, asc, desc, eq, gt, ne } from 'drizzle-orm';
 import { generateKeyBetween } from 'fractional-indexing';
 import type { ColumnNameRequest, ColumnSummary, MoveColumnRequest } from '@family/shared';
+import type { BoardResource, ColumnResource } from '../access/resources';
 import { DB, type Database } from '../db/db.module';
 import { boardColumns, cards } from '../db/schema';
-import { BoardAccess } from './board-access';
 import { toColumnSummary } from './mappers';
 import {
   COLUMN_BOARD_FK,
@@ -19,16 +19,14 @@ import {
   withPositionRetry,
 } from './positions';
 
+// The access check (@Requires in the controllers) has found the board or column already
 @Injectable()
 export class ColumnsService {
-  constructor(
-    @Inject(DB) private readonly db: Database,
-    private readonly access: BoardAccess,
-  ) {}
+  constructor(@Inject(DB) private readonly db: Database) {}
 
   // A new column goes to the end of the board
-  async create(boardId: string, userId: string, data: ColumnNameRequest): Promise<ColumnSummary> {
-    await this.access.board(boardId, userId);
+  async create(board: BoardResource, data: ColumnNameRequest): Promise<ColumnSummary> {
+    const boardId = board.board.id;
     try {
       return await withPositionRetry(COLUMN_POSITION_UNIQUE, async () => {
         const [last] = await this.db
@@ -52,20 +50,19 @@ export class ColumnsService {
     }
   }
 
-  async rename(columnId: string, userId: string, data: ColumnNameRequest): Promise<ColumnSummary> {
-    await this.access.column(columnId, userId);
+  async rename(target: ColumnResource, data: ColumnNameRequest): Promise<ColumnSummary> {
     const [column] = await this.db
       .update(boardColumns)
       .set({ name: data.name })
-      .where(eq(boardColumns.id, columnId))
+      .where(eq(boardColumns.id, target.column.id))
       .returning();
     if (!column) throw new NotFoundException('Column not found');
     return toColumnSummary(column);
   }
 
   // Puts the column after another column of the same board, or first (afterColumnId null)
-  async move(columnId: string, userId: string, data: MoveColumnRequest): Promise<ColumnSummary> {
-    const column = await this.access.column(columnId, userId);
+  async move(target: ColumnResource, data: MoveColumnRequest): Promise<ColumnSummary> {
+    const { id: columnId, boardId } = target.column;
     const { afterColumnId } = data;
     if (afterColumnId === columnId) {
       throw new BadRequestException("A column can't be placed after itself");
@@ -77,7 +74,7 @@ export class ColumnsService {
         const [row] = await this.db
           .select({ position: boardColumns.position })
           .from(boardColumns)
-          .where(and(eq(boardColumns.id, afterColumnId), eq(boardColumns.boardId, column.boardId)));
+          .where(and(eq(boardColumns.id, afterColumnId), eq(boardColumns.boardId, boardId)));
         // Deleted meanwhile, or never on this board: the client's picture of the board is stale
         if (!row) throw new ConflictException('The board has changed, reload it');
         after = row.position;
@@ -88,7 +85,7 @@ export class ColumnsService {
         .from(boardColumns)
         .where(
           and(
-            eq(boardColumns.boardId, column.boardId),
+            eq(boardColumns.boardId, boardId),
             ne(boardColumns.id, columnId),
             after === null ? undefined : gt(boardColumns.position, after),
           ),
@@ -113,8 +110,8 @@ export class ColumnsService {
   // FOR UPDATE, so one of the two waits for the other:
   // - the card insert came first: the count below sees the new card, the answer is 409;
   // - the delete came first: the waiting insert finds no column and fails (the API answers 404).
-  async remove(columnId: string, userId: string): Promise<void> {
-    await this.access.column(columnId, userId);
+  async remove(target: ColumnResource): Promise<void> {
+    const columnId = target.column.id;
     await this.db.transaction(async (tx) => {
       const [locked] = await tx
         .select({ id: boardColumns.id })

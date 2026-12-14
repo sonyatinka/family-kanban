@@ -13,13 +13,15 @@ import {
   type InvitePreview,
   type InviteSummary,
 } from '@family/shared';
+import { Requires, Resource } from '../access/access.decorators';
+import type { FamilyResource } from '../access/resources';
 import { CurrentUser, type AuthUser } from '../auth/auth.decorators';
 import { uuidParam } from '../common/uuid-param';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { InvitesService } from './invites.service';
 
-// Managing a family's invites: parents only (checked in the service)
+// Managing a family's invites: parents only
 @ApiTags('invites')
 @Controller('families/:familyId/invites')
 export class FamilyInvitesController {
@@ -27,6 +29,7 @@ export class FamilyInvitesController {
 
   // POST /api/families/:familyId/invites → 201, the invite with its token (shown only once)
   @Post()
+  @Requires('invite.manage', 'familyId')
   @ApiDoc({
     summary: 'Create an invite link (parents only)',
     description: 'The token is in this answer only: the database keeps just its hash.',
@@ -40,14 +43,15 @@ export class FamilyInvitesController {
   })
   create(
     @CurrentUser() user: AuthUser,
-    @Param('familyId', uuidParam('Invalid family id')) familyId: string,
+    @Resource('family') family: FamilyResource,
     @ZodBody(createInviteSchema) body: CreateInviteRequest,
   ): Promise<CreatedInvite> {
-    return this.invites.create(familyId, user.id, body);
+    return this.invites.create(family, user.id, body);
   }
 
   // GET /api/families/:familyId/invites → the invites that still work
   @Get()
+  @Requires('invite.manage', 'familyId')
   @ApiDoc({
     summary: 'Invites that still work (parents only)',
     status: 200,
@@ -58,16 +62,14 @@ export class FamilyInvitesController {
       404: 'No such family, or I am not a member',
     },
   })
-  list(
-    @CurrentUser() user: AuthUser,
-    @Param('familyId', uuidParam('Invalid family id')) familyId: string,
-  ): Promise<InviteSummary[]> {
-    return this.invites.list(familyId, user.id);
+  list(@Resource('family') family: FamilyResource): Promise<InviteSummary[]> {
+    return this.invites.list(family);
   }
 
   // DELETE /api/families/:familyId/invites/:inviteId → 204, the link stops working
   @Delete(':inviteId')
   @HttpCode(204)
+  @Requires('invite.manage', 'familyId')
   @ApiDoc({
     summary: 'Revoke an invite (parents only)',
     status: 204,
@@ -78,11 +80,10 @@ export class FamilyInvitesController {
     },
   })
   revoke(
-    @CurrentUser() user: AuthUser,
-    @Param('familyId', uuidParam('Invalid family id')) familyId: string,
+    @Resource('family') family: FamilyResource,
     @Param('inviteId', uuidParam('Invalid invite id')) inviteId: string,
   ): Promise<void> {
-    return this.invites.revoke(familyId, inviteId, user.id);
+    return this.invites.revoke(family, inviteId);
   }
 }
 
