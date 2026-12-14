@@ -84,6 +84,11 @@ jobs:
       - name: Prettier
         run: pnpm exec prettier --check .
 
+      # Recreates the family_kanban_test database on the same Postgres service and starts the
+      # API built by the Build step on port 3002
+      - name: API integration tests
+        run: pnpm --filter @family/api test
+
       # Smart App Control only exists on the Windows development machine; here Playwright's
       # own Chromium is fine (playwright.config.ts picks it when CI is set)
       - name: Install Chromium

@@ -5,7 +5,7 @@ description: Verify a change in the family-kanban repo before calling it done â€
 
 # Verifying a step in family-kanban
 
-The project has no test runner yet, so "done" means: every package type-checks, lint and formatting are clean, the database schema matches the migrations, and the changed behavior was exercised against a real running API. Run the steps in order, from the repo root (`d:\kanban\family-kanban`), and report honestly what passed and what did not.
+"Done" means: every package type-checks, lint and formatting are clean, the database schema matches the migrations, the API integration tests pass (and cover the change), and the changed behavior was exercised against a real running API. Run the steps in order, from the repo root (`d:\kanban\family-kanban`), and report honestly what passed and what did not.
 
 ## 1. Build (type-check)
 
@@ -25,6 +25,14 @@ pnpm exec prettier --check apps packages CLAUDE.md
 - If Prettier complains about files you changed, run `pnpm exec prettier --write <those files>` and check again.
 - Don't pass `.http` or `.env*` files to Prettier explicitly: it has no parser for them and errors. In a directory run it skips them silently, which is fine.
 - CI runs `prettier --check .` on the whole repo, so run that too before a commit. `.prettierignore` skips `.claude/settings*.json` (Claude Code writes them in its own format), and Prettier skips the gitignored `docs/`. A file you haven't committed yet can pass locally while the committed version fails on CI: when CI's Prettier step fails, check a clean clone (`git clone` into the scratchpad, then run Prettier there).
+
+## 2a. API integration tests (when the API or shared changed)
+
+```bash
+pnpm test:api
+```
+
+It rebuilds shared and the API, recreates the `family_kanban_test` database and runs `apps/api/test/*.test.ts` against the API on port 3002 (see CLAUDE.md). A behavior the step adds or changes gets a test there; a new route that takes an id goes into `routes()` in `access.test.ts`. A failing test is a finding: fix the code, not the test, unless the test itself is wrong. The API's log is in `apps/api/test-results/api.log`.
 
 ## 3. Database (only if `apps/api/src/db/schema.ts` changed)
 

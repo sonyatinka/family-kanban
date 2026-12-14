@@ -12,6 +12,8 @@ allowBuilds:
 
 # Pinned transitive versions. @reduxjs/toolkit 2.14.0 asks for immer ^11.2.9, which resolved to
 # 11.2.10, published less than two weeks before it was installed (2026-11-23). Remove the pin
-# once a newer immer is old enough
+# once a newer immer is old enough. vitest 5.1.2 asks for tinyexec ^1.3.1, which resolved to 1.5.1,
+# published 8 days before it was installed (2026-12-14)
 overrides:
   immer: 11.2.9
+  tinyexec: 1.4.0

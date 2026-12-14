@@ -91,11 +91,18 @@ export class CardsService {
   // null). The key goes between that card and the next one, read now, so a card someone else
   // has put there in the meantime is taken into account
   async move(cardId: string, userId: string, data: MoveCardRequest): Promise<CardInfo> {
-    // Two independent lookups, in parallel: one round trip to the database instead of two
-    const [card, target] = await Promise.all([
+    // Two independent lookups, in parallel: one round trip to the database instead of two.
+    // allSettled, not all: Promise.all rejects with whichever lookup fails first, so an outsider
+    // got "Card not found" or "Column not found" depending on timing. The card (the resource in
+    // the URL) is reported first
+    const [cardLookup, targetLookup] = await Promise.allSettled([
       this.access.card(cardId, userId),
       this.access.column(data.columnId, userId),
     ]);
+    if (cardLookup.status === 'rejected') throw cardLookup.reason;
+    if (targetLookup.status === 'rejected') throw targetLookup.reason;
+    const card = cardLookup.value;
+    const target = targetLookup.value;
     // Moving between boards isn't a feature: a column of another board is "not found" here
     if (target.boardId !== card.boardId) throw new NotFoundException('Column not found');
     const { afterCardId } = data;

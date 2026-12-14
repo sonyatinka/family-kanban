@@ -1,0 +1,15 @@
+{
+  // Type-checks the integration tests (Vitest runs them without checking types).
+  // Separate from ../tsconfig.json, so `nest build` never puts the tests into dist/
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": [".", "../vitest.config.mts"]
+}

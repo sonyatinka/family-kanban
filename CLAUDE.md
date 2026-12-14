@@ -23,6 +23,17 @@ Stage 2 (boards, columns and cards) is done:
 4. ✅ Frontend: boards list, board screen, card dialog; Redux Toolkit for the board's UI state.
 5. ✅ Drag and drop (dnd-kit) with optimistic updates.
 
+Stage 3 (roles and tests) is in progress:
+
+1. ✅ API integration tests: Vitest, a separate test database, the API as a separate process.
+2. Roles and guards.
+3. Family members: change a role, remove a member, leave a family, the last parent.
+4. Child accounts with a PIN, rate-limited login attempts.
+5. Frontend: controls by role, the members screen, child login.
+6. Leftovers: the `Secure` cookie flag, review findings, docs.
+
+Decisions for stage 3: a parent may do everything. A child and a guest have the same rights: they see all the family's boards and create cards; they edit, move and delete only cards they created or that are assigned to them; they don't manage boards, columns or invites.
+
 Decisions for stage 2: any family member may do everything (roles come in stage 3); a new board gets the columns "To do", "In progress", "Done"; a column with cards can't be deleted (409); a card's due date is a `date` without time; a card has one assignee or none, and the assignee must be a member of the board's family.
 
 ## Database (Drizzle)
@@ -39,7 +50,7 @@ Decisions for stage 2: any family member may do everything (roles come in stage 
 ## Monorepo layout (pnpm workspaces)
 
 ```
-apps/api         @family/api     NestJS 11, CommonJS, Express platform
+apps/api         @family/api     NestJS 11, CommonJS, Express platform; integration tests in test/
 apps/web         @family/web     React 19 + Vite 7, ESM
 apps/e2e         @family/e2e     Playwright end-to-end tests for the web app
 packages/shared  @family/shared  Shared types and Zod schemas (API contract)
@@ -69,13 +80,26 @@ pnpm dev               # build shared once, then run api and web dev servers in 
 | `pnpm build`                         | `pnpm -r build`: shared runs `tsc`, api runs `nest build`, web runs `tsc --noEmit && vite build`, e2e runs `tsc --noEmit` |
 | `pnpm lint`                          | ESLint on the whole repo (flat config: js recommended, typescript-eslint recommended, prettier)                           |
 | `pnpm format`                        | Prettier `--write .`                                                                                                      |
+| `pnpm test:api`                      | Build shared and the API, then run the API integration tests (Vitest, `apps/api/test`; see below)                         |
 | `pnpm test:e2e`                      | Build shared, then run the Playwright browser tests in `apps/e2e` (see below)                                             |
 | `pnpm db:up` / `db:down` / `db:logs` | Manage the Docker Compose services                                                                                        |
 | `pnpm db:generate` / `db:migrate`    | Generate a SQL migration from the schema / apply pending migrations                                                       |
 | `pnpm db:studio`                     | Drizzle Studio (browse data)                                                                                              |
 | `pnpm --filter @family/api <script>` | Run one package's script (`dev`, `build`, `start`)                                                                        |
 
-There are **no unit tests** yet. Use `pnpm build` (which type-checks every package) and `pnpm lint` to verify changes. The project skill `verify-step` has the full checklist, including a live API run on port 3001.
+There are no unit tests yet. Verify changes with `pnpm build` (which type-checks every package, the API tests included), `pnpm lint`, `pnpm test:api` and, for screens, `pnpm test:e2e`. The project skill `verify-step` has the full checklist, including a live API run on port 3001.
+
+### API integration tests (Vitest)
+
+`pnpm test:api` runs `apps/api/test/*.test.ts` with Vitest (`apps/api/vitest.config.mts`). They are black-box tests: they send HTTP requests to the real, built API, as a client would, and never import its code.
+
+- `test/global-setup.ts` runs once per run: it drops and creates the database `family_kanban_test` on the same Postgres (`DROP DATABASE … WITH (FORCE)`, connected to the `postgres` maintenance database), applies the migrations from `apps/api/drizzle/` with Drizzle's `migrate()`, and starts `node dist/main.js` on port **3002** with that database and Redis database 1 (`test/config.ts`). Environment variables it sets win over the root `.env`. The API's output goes to `apps/api/test-results/api.log` (gitignored): look there for the stack trace of a 500. The development database is never touched, and nothing needs cleaning up afterwards.
+- Docker must be up. The run fails if port 3002 is taken. `pnpm --filter @family/api test` alone runs the tests against the existing `dist/`, so rebuild after changing the API (`pnpm test:api` does).
+- Why not Nest's `Test.createTestingModule` inside Vitest: Vitest compiles TypeScript with esbuild, which doesn't emit the decorator metadata Nest's dependency injection needs, and the fix (SWC) is an unsigned native binary that Smart App Control may block. Jest with the API in its own process can't `require()` the ESM-only `fractional-indexing`. As black-box tests Jest would work too; Vitest won because it runs TypeScript without extra packages and reuses the Vite already installed.
+- Helpers (`test/helpers.ts`): `call(method, path, { token, body })` returns `{ status, body }`; `fieldErrors`, `statusAndMessage` and `expectStatus` compare answers; `register`, `boardSetup` (a parent with a family, a board and one card) and `joinFamily(parentToken, familyId, role)` (a new member through an invite) build the data through the API. Every test makes its own users, so test files can run in parallel.
+- `apps/api` lists `vite` as a devDependency although the API doesn't use it: it is Vitest's peer dependency, pinned to the web app's version. Without it pnpm would install the newest Vite (8, with the new native binary rolldown, which Smart App Control may block). Upgrade it together with Vite in `apps/web`.
+- `test/tsconfig.json` type-checks the tests in `pnpm build`; the API's own `tsconfig.json` covers only `src`, so the tests never land in `dist/`.
+- Requests the web app never makes (validation edge cases, access by outsiders, roles) are tested here, not in Playwright. Every route that takes an id is listed in `routes()` in `access.test.ts`: add new routes there, so the "outsider gets 404, same as a missing id" check covers them.
 
 ### End-to-end tests (Playwright)
 
@@ -91,7 +115,7 @@ There are **no unit tests** yet. Use `pnpm build` (which type-checks every packa
 
 ### CI (GitHub Actions)
 
-`.github/workflows/ci.yml` runs on every push to `main`, on pull requests, and by hand (Actions → CI → Run workflow). On a clean Ubuntu machine it starts Postgres 17 and Redis 7 as services, writes `.env` from `.env.example` with a random `JWT_ACCESS_SECRET`, then runs migrations, `pnpm build`, `pnpm lint`, Prettier and `pnpm test:e2e`. There `CI` is set, so `playwright.config.ts` uses Playwright's own Chromium (installed by the workflow) instead of Edge, and adds the `github` reporter. Traces of failed tests are uploaded as the `playwright-traces` artifact. A new environment variable must get a value in `.env.example` that works on CI, or a step in the workflow.
+`.github/workflows/ci.yml` runs on every push to `main`, on pull requests, and by hand (Actions → CI → Run workflow). On a clean Ubuntu machine it starts Postgres 17 and Redis 7 as services, writes `.env` from `.env.example` with a random `JWT_ACCESS_SECRET`, then runs migrations, `pnpm build`, `pnpm lint`, Prettier, the API integration tests and `pnpm test:e2e`. There `CI` is set, so `playwright.config.ts` uses Playwright's own Chromium (installed by the workflow) instead of Edge, and adds the `github` reporter. Traces of failed tests are uploaded as the `playwright-traces` artifact. A new environment variable must get a value in `.env.example` that works on CI, or a step in the workflow.
 
 The same scenarios can be checked by hand in the browser: [apps/web/browser-checklist.md](apps/web/browser-checklist.md) and, in Russian, [apps/web/browser-checklist.ru.md](apps/web/browser-checklist.ru.md) (both local only, gitignored; keep them in sync). Add scenarios there when a step adds screens.
 
@@ -125,7 +149,7 @@ Until then, the apps keep seeing the old `dist/` types.
 - Invites (`src/invites/`): one-time links. The token is `randomToken()` (32 random bytes, base64url) and only its SHA-256 is stored (`src/common/tokens.ts`, shared with refresh tokens), so the link is shown once, in the `POST` response. Only a parent of the family creates, lists and revokes invites (`requireParent`: non-member 404, other role 403); the parent picks the role and a lifetime of 1, 7 or 30 days. `GET /api/invites/:token` and `POST /api/invites/:token/accept` need a logged-in user. Every token that doesn't work (unknown, used, revoked, expired) gets the same 404. Accepting is one transaction: a conditional `UPDATE … WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > now() RETURNING`, then the member insert; a primary-key violation (already in this family) → 409, and the rollback leaves the invite unused.
 - Boards (`src/boards/`): created and listed under the family (`/families/:familyId/boards`), but one board is addressed without it (`/boards/:boardId`, later `/columns/:id`, `/cards/:id`), so URLs don't grow with every level. The service finds the board's family itself and checks membership in the same query (`findForMember`: boards joined with `family_members` on the board's family and the caller); a missing board and someone else's board get the same 404. A card has no `board_id`: its board is its column's board, so the two links can't disagree.
 - Columns and cards live in the same `src/boards/` module (one feature). `BoardAccess` (`board-access.ts`) finds a board, a column or a card together with the caller's membership in its family, in one query each; use it for every board, column and card route. Endpoints: `POST /boards/:boardId/columns`, `PATCH`/`DELETE /columns/:columnId`, `POST /columns/:columnId/move`, `POST /columns/:columnId/cards`, `PATCH`/`DELETE /cards/:cardId`, `POST /cards/:cardId/move`.
-- Moving: the client sends where, never a key: `{ columnId, afterCardId }` for a card (`afterCardId: null` = first), `{ afterColumnId }` for a column. The server reads that item's key and the next one (excluding the item being moved) and puts the new key between them. An `after…` id that isn't in the target column/board → 409 "The board has changed, reload it"; a column of another board → 404. New columns and cards go to the end. Writing a key goes through `withPositionRetry` (`positions.ts`): on `23505` on the position index it reads the neighbors again, up to 3 attempts, then 409.
+- Moving: the client sends where, never a key: `{ columnId, afterCardId }` for a card (`afterCardId: null` = first), `{ afterColumnId }` for a column. The server reads that item's key and the next one (excluding the item being moved) and puts the new key between them. An `after…` id that isn't in the target column/board → 409 "The board has changed, reload it"; a column of another board → 404. Lookups that run in parallel go through `Promise.allSettled` and report errors in a fixed order (the item in the URL first): `Promise.all` rejects with whichever fails first, so the same request got different 404 messages depending on timing. New columns and cards go to the end. Writing a key goes through `withPositionRetry` (`positions.ts`): on `23505` on the position index it reads the neighbors again, up to 3 attempts, then 409.
 - Deleting a column: only when empty (409 otherwise). The service locks the column row (`SELECT … FOR UPDATE`) before counting its cards; a concurrent card insert takes `FOR KEY SHARE` on that row for its foreign key check, so one waits for the other and a card is never deleted silently by the cascade. A card write that loses the race gets a foreign key violation → 404 "Column not found".
 - Reading a board (`GET /boards/:boardId`): columns and cards are read in one `REPEATABLE READ READ ONLY` transaction, so both queries share one snapshot. In READ COMMITTED a column created and a card moved into it between the two queries would make the card drop out of the answer. Read related data that must agree with each other the same way.
 - Cards: `PATCH /cards/:cardId` changes only the sent fields, `null` clears `assigneeId` or `dueDate`, an empty body changes nothing (and doesn't touch `updatedAt`). The service sets `updatedAt` on every change. The assignee must be a member of the board's family: otherwise a 400 in the validation-error shape (`errors.assigneeId`). Due dates are ISO 8601 days (`2026-11-30`) in the API and the database; the web app formats them for people.
