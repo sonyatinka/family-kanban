@@ -143,21 +143,25 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
         form: null,
       });
     }
-    const parsed = updateCardSchema.safeParse({
-      title,
-      description,
+    // Only what the user changed (after trimming, as the schema trims): the PATCH changes just
+    // the sent fields, so fields someone else edited meanwhile keep their new values. And only
+    // the changed fields are validated: a card saved before a rule got stricter (a due date
+    // outside today's range) can still get a new title without the old value blocking it
+    const form = {
+      title: title.trim(),
+      description: description.trim(),
       assigneeId: assigneeId || null,
       dueDate: dueDate || null,
-    });
-    if (!parsed.success) return setErrors(fromZod(parsed.error));
-
-    // Only what the user changed (after trimming): the PATCH changes just the sent fields, so
-    // fields someone else edited meanwhile keep their new values
-    const changes: UpdateCardRequest = {};
+    };
+    const changed: Partial<typeof form> = {};
     for (const key of ['title', 'description', 'assigneeId', 'dueDate'] as const) {
-      if (parsed.data[key] !== initial![key]) Object.assign(changes, { [key]: parsed.data[key] });
+      if (form[key] !== initial![key]) Object.assign(changed, { [key]: form[key] });
     }
-    if (Object.keys(changes).length === 0) return requestClose();
+    if (Object.keys(changed).length === 0) return requestClose();
+
+    const parsed = updateCardSchema.safeParse(changed);
+    if (!parsed.success) return setErrors(fromZod(parsed.error));
+    const changes: UpdateCardRequest = parsed.data;
 
     setErrors(noErrors);
     busy.current = true;

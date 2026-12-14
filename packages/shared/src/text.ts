@@ -10,13 +10,17 @@ const VISIBLE = /[^\s\p{Cc}\p{Cf}\p{M}\u115f\u1160\u3164\uffa0\u2800]/u;
 // Postgres can't store one of them at all: a text value with U+0000 fails the query (a 500)
 const CONTROL = /[^\P{Cc}\t\n\r]/u;
 
-// Free text: trimmed, at most `max` characters, no control characters except tab and line breaks
+// Free text: trimmed, at most `max` characters, no control characters except tab and line breaks.
+// `abort` stops at the first failed rule, so a field gets one message, not two or three
 export function freeText(what: string, max: number) {
   return z
     .string()
     .trim()
-    .max(max, `${what} must be at most ${max} characters`)
-    .refine((s) => !CONTROL.test(s), `${what} contains characters that are not allowed`);
+    .max(max, { error: `${what} must be at most ${max} characters`, abort: true })
+    .refine((s) => !CONTROL.test(s), {
+      error: `${what} contains characters that are not allowed`,
+      abort: true,
+    });
 }
 
 // A required name or title: free text with at least one visible character.

@@ -4,12 +4,18 @@ import { familyRoleSchema } from './families';
 // How long an invite link works, in days. The parent picks one when creating the invite
 export const INVITE_LIFETIMES_DAYS = [1, 7, 30] as const;
 
+// "1", "1 or 7", "1, 7 or 30"
+function listWithOr(items: readonly number[]): string {
+  if (items.length <= 1) return items.join('');
+  return `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
+}
+
 // POST /api/families/:familyId/invites
 export const createInviteSchema = z.object({
   role: familyRoleSchema,
   // The message is built from the list, so it stays right when the list changes
   expiresInDays: z.literal(INVITE_LIFETIMES_DAYS, {
-    error: `Choose ${INVITE_LIFETIMES_DAYS.slice(0, -1).join(', ')} or ${INVITE_LIFETIMES_DAYS.at(-1)} days`,
+    error: `Choose ${listWithOr(INVITE_LIFETIMES_DAYS)} days`,
   }),
 });
 

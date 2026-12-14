@@ -11,6 +11,7 @@ import {
   newUser,
   signUp,
   signUpWithFamily,
+  sqlLikeAnOldRelease,
   tile,
   tileButton,
   UUID,
@@ -914,4 +915,37 @@ test('C27. after a delete that really failed, a later delete elsewhere blames "s
   await expect(dialog.getByRole('alert')).toHaveText(
     "This card was deleted by someone else. Your changes can't be saved.",
   );
+});
+
+test('C28. a card saved before the due date range existed can still be edited', async ({
+  page,
+  request,
+}) => {
+  const { user } = await signUpWithFamily(page, 'The Testers');
+  const board = await createBoard(page, 'Chores');
+  await addCard(page, 'To do', 'Old card');
+  // A due date the API no longer accepts, as if an older release had saved it
+  const { accessToken } = await apiLogin(request, user);
+  const cardId = await cardIdViaApi(request, accessToken, board.id, 'Old card');
+  await sqlLikeAnOldRelease('UPDATE cards SET due_date = $1 WHERE id = $2', ['1999-06-01', cardId]);
+  await page.reload();
+
+  // Typing a date outside the range gets the range message
+  await openCard(page, 'Old card');
+  const dialog = cardDialog(page);
+  await dialog.getByLabel('Due date').fill('1998-01-01');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByLabel('Due date')).toHaveAccessibleDescription(
+    'Enter a date between 2000 and 2099',
+  );
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+
+  // A new title alone is saved: the old date, which nobody touched, is neither checked nor sent
+  await openCard(page, 'Old card');
+  await dialog.getByLabel('Title').fill('Renamed card');
+  const body = await patchBody(page, () => dialog.getByRole('button', { name: 'Save' }).click());
+  expect(body).toEqual({ title: 'Renamed card' });
+  await expect(dialog).toBeHidden();
+  await expect(tile(page, 'Renamed card')).toBeVisible();
 });

@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { Client } from 'pg';
 
 // Every test user gets an email at this domain. global-teardown.ts deletes the users with
 // such emails (and their families) after the run, so real accounts are never touched.
@@ -149,6 +151,19 @@ export async function apiLogin(request: APIRequestContext, user: TestUser) {
   expect(res.ok()).toBe(true);
   const body = (await res.json()) as { accessToken: string; user: { id: string } };
   return { accessToken: body.accessToken, userId: body.user.id };
+}
+
+// Writes straight into the database, for data the API no longer accepts but an older release
+// may have saved (a rule that got stricter). Only for rows of the test's own users
+export async function sqlLikeAnOldRelease(query: string, params: unknown[]) {
+  process.loadEnvFile(path.resolve(__dirname, '../../../.env'));
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query(query, params);
+  } finally {
+    await client.end();
+  }
 }
 
 export async function addCardViaApi(

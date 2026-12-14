@@ -29,8 +29,8 @@ const cardAssignee = z.uuid({ error: 'Invalid assignee' }).nullable();
 
 // The range of due dates. A due date in the past is fine (an overdue task), so the bounds are
 // fixed and wide: they catch a mistyped year ("0026", "2206"), and the year 0000, which Zod
-// accepts but Postgres has no such year. Never narrow them: the card form validates the whole
-// card, so a saved card with a date outside the new range could no longer be edited
+// accepts but Postgres has no such year. Rules like this one may be stricter than data saved
+// before them, so the card form validates only the fields the user changed
 export const DUE_DATE_MIN = '2000-01-01';
 export const DUE_DATE_MAX = '2099-12-31';
 
@@ -38,7 +38,8 @@ export const DUE_DATE_MAX = '2099-12-31';
 // range check compares strings. The web app shows it in a human format; Zod also rejects
 // days like 2026-02-30
 const cardDueDate = z.iso
-  .date({ error: 'Enter a date as YYYY-MM-DD' })
+  // abort: a malformed date gets only this message, the range check doesn't run on it
+  .date({ error: 'Enter a date as YYYY-MM-DD', abort: true })
   .refine((d) => d >= DUE_DATE_MIN && d <= DUE_DATE_MAX, 'Enter a date between 2000 and 2099')
   .nullable();
 

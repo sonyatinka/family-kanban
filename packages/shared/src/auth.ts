@@ -9,7 +9,9 @@ import { requiredText } from './text';
 // 254 characters is the longest address mail can deliver to (RFC 5321). The limit also keeps
 // the value small enough for the unique index: Postgres rejects a btree entry of more than
 // about 2700 bytes, and an email can't hold multi-byte characters, so 254 characters are
-// 254 bytes. It is checked before the format, so a huge string never reaches the regex
+// 254 bytes. It is checked before the format, so a huge string never reaches the regex.
+// Login uses the same rule: no account has a longer email, since the limit came before the
+// first release
 const email = z
   .string()
   .trim()

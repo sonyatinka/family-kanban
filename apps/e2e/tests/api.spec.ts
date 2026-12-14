@@ -123,6 +123,11 @@ test('A4. a due date outside 2000-2099 gets a 400', async ({ request }) => {
     expect(update, `update ${dueDate}`).toEqual(rangeError);
   }
 
+  // A malformed date gets one message: the range check doesn't run on it
+  expect(
+    await send(request, 'patch', `/api/cards/${cardId}`, { dueDate: 'abc' }, accessToken),
+  ).toEqual({ status: 400, errors: { dueDate: ['Enter a date as YYYY-MM-DD'] } });
+
   // Both ends of the range are allowed
   const last = await send(
     request,
@@ -136,11 +141,15 @@ test('A4. a due date outside 2000-2099 gets a 400', async ({ request }) => {
 
 test('A5. a control character in text gets a 400, not a 500', async ({ request }) => {
   // Postgres can't store U+0000 in text at all: the insert failed and the API answered 500
-  const user = { ...newUser(), name: 'A\u0000B' };
-  expect(await send(request, 'post', '/api/auth/register', user)).toEqual({
-    status: 400,
-    errors: { name: ['Name contains characters that are not allowed'] },
-  });
+  // '\u0000' alone breaks two rules (a control character, nothing visible), but gets one
+  // message: the first failed rule stops the checks
+  for (const name of ['A\u0000B', '\u0000']) {
+    const user = { ...newUser(), name };
+    expect(await send(request, 'post', '/api/auth/register', user)).toEqual({
+      status: 400,
+      errors: { name: ['Name contains characters that are not allowed'] },
+    });
+  }
 
   const { accessToken, columnId } = await boardSetup(request);
   expect(await send(request, 'post', '/api/families', { name: 'F\u0000' }, accessToken)).toEqual({
