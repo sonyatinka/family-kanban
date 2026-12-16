@@ -19,6 +19,7 @@ import {
 const BOARDS = 'Only parents can manage boards';
 const COLUMNS = 'Only parents can manage columns';
 const INVITES = 'Only parents can manage invites';
+const MEMBERS_ONLY_PARENTS = 'Only parents can manage members';
 const NOT_MINE = 'You can only change cards you created or that are assigned to you';
 
 const MEMBERS = ['child', 'guest'] as const;
@@ -59,7 +60,11 @@ async function getBoard(token: string, boardId: string): Promise<BoardDetails> {
 // The routes only parents may use, with bodies that would pass validation
 function parentRoutes(family: Family): [Method, string, unknown, string][] {
   const { familyId, boardId, columnId, inviteId } = family;
+  // The guest: a member who could really be promoted or removed if the check let it through
+  const guest = `/families/${familyId}/members/${family.members.guest.id}`;
   return [
+    ['PATCH', guest, { role: 'parent' }, MEMBERS_ONLY_PARENTS],
+    ['DELETE', guest, undefined, MEMBERS_ONLY_PARENTS],
     ['POST', `/families/${familyId}/boards`, { name: 'Mine' }, BOARDS],
     ['PATCH', `/boards/${boardId}`, { name: 'Mine' }, BOARDS],
     ['DELETE', `/boards/${boardId}`, undefined, BOARDS],

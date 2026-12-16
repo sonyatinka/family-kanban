@@ -13,6 +13,11 @@ export const familyRoleSchema = z.enum(['parent', 'child', 'guest'], { error: 'C
 
 export type FamilyRole = z.infer<typeof familyRoleSchema>;
 
+// A parent changes a member's role (their own too, unless they are the last parent)
+export const updateMemberRoleSchema = z.object({ role: familyRoleSchema });
+
+export type UpdateMemberRoleRequest = z.infer<typeof updateMemberRoleSchema>;
+
 // A family in the "my families" list, with my role in it.
 // A person can be in several families
 export const familySummarySchema = z.object({

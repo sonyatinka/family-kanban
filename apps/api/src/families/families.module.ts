@@ -1,11 +1,16 @@
 import { Module } from '@nestjs/common';
+import { AccessModule } from '../access/access.module';
 import { FamiliesController } from './families.controller';
 import { FamiliesService } from './families.service';
+import { MembersController } from './members.controller';
+import { MembersService } from './members.service';
 
 @Module({
-  controllers: [FamiliesController],
-  providers: [FamiliesService],
-  // The invites module checks roles and returns the joined family through this service
+  // AccessModule: @Requires on the members routes
+  imports: [AccessModule],
+  controllers: [FamiliesController, MembersController],
+  providers: [FamiliesService, MembersService],
+  // The invites module returns the joined family through this service
   exports: [FamiliesService],
 })
 export class FamiliesModule {}

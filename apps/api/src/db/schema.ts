@@ -53,9 +53,8 @@ export const refreshTokens = pgTable(
 
 export type RefreshToken = typeof refreshTokens.$inferSelect;
 
-// A person's role in a particular family. Role-based permissions come in stage 3, but the role
-// is stored now, on the user-family link: one can be a parent in one family and a guest
-// in another.
+// A person's role in a particular family, stored on the user-family link: one can be a parent in
+// one family and a guest in another. What each role may do is PERMISSIONS in @family/shared.
 export const familyRole = pgEnum('family_role', ['parent', 'child', 'guest']);
 
 export const families = pgTable('families', {
@@ -186,7 +185,7 @@ export const cards = pgTable(
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
     // One person or nobody. The service checks that the assignee is a member of the family.
-    // Deleting the account clears the field; leaving the family (stage 3) must clear it too
+    // Deleting the account clears the field; leaving the family clears it in MembersService
     assigneeId: uuid('assignee_id').references(() => users.id, { onDelete: 'set null' }),
     // A calendar day without time and time zone; times and reminders come in stage 5
     dueDate: date('due_date', { mode: 'string' }),

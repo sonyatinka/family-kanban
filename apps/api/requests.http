@@ -208,8 +208,52 @@ Authorization: Bearer {{kid.response.body.accessToken}}
 DELETE {{api}}/families/{{myFamilies.response.body.$[0].id}}/invites/{{createInvite.response.body.id}}
 Authorization: Bearer {{login.response.body.accessToken}}
 
+# ─── Members ─────────────────────────────────────────────────────────────────
+# Parents change roles and remove members; anyone may leave. The second user ("kid") must have
+# accepted the invite above. A family always keeps a parent while anyone is in it.
+
+### Change the kid's role → 200, the member with the new role (role: parent, child or guest)
+PATCH {{api}}/families/{{myFamilies.response.body.$[0].id}}/members/{{kid.response.body.user.id}}
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "role": "guest"
+}
+
+### The same as the kid → 403: only parents manage members
+PATCH {{api}}/families/{{myFamilies.response.body.$[0].id}}/members/{{kid.response.body.user.id}}
+Authorization: Bearer {{kid.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "role": "parent"
+}
+
+### Make myself a guest while I am the only parent → 409 "A family needs a parent…"
+PATCH {{api}}/families/{{myFamilies.response.body.$[0].id}}/members/{{login.response.body.user.id}}
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "role": "guest"
+}
+
+### The kid leaves → 204: the kid is no longer the assignee of this family's cards
+POST {{api}}/families/{{myFamilies.response.body.$[0].id}}/leave
+Authorization: Bearer {{kid.response.body.accessToken}}
+
+### Remove a member → 204 (accept a new invite as the kid first; otherwise → 404 "Member not found")
+DELETE {{api}}/families/{{myFamilies.response.body.$[0].id}}/members/{{kid.response.body.user.id}}
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### I leave while others stay → 409. As the last member → 204, and the family is deleted with
+# its boards: try it on a family made for that
+POST {{api}}/families/{{myFamilies.response.body.$[0].id}}/leave
+Authorization: Bearer {{login.response.body.accessToken}}
+
 # ─── Boards ──────────────────────────────────────────────────────────────────
-# Any member of the family manages boards (roles come in stage 3).
+# Parents manage boards; children and guests see them and work with their own cards.
 # The family id comes from "My families" above, so send that request first.
 # Got 401? The access token lives 15 minutes: send "Login" (# @name login) above again.
 

@@ -16,9 +16,9 @@ import {
   type ValidationErrorResponse,
 } from '@family/shared';
 import { Resources, type CardResource, type ColumnResource } from '../access/resources';
-import { DB, type Database } from '../db/db.module';
+import { DB, type Database, type Tx } from '../db/db.module';
 import { cards } from '../db/schema';
-import { FamiliesService } from '../families/families.service';
+import { lockMember } from '../families/membership-locks';
 import { toCardInfo } from './mappers';
 import {
   CARD_COLUMN_FK,
@@ -36,35 +36,38 @@ export class CardsService {
   constructor(
     @Inject(DB) private readonly db: Database,
     private readonly resources: Resources,
-    private readonly families: FamiliesService,
   ) {}
 
   // A new card goes to the end of the column
   async create(column: ColumnResource, userId: string, data: CreateCardRequest): Promise<CardInfo> {
     const columnId = column.column.id;
-    await this.requireAssignee(column.familyId, data.assigneeId);
     try {
-      return await withPositionRetry(CARD_POSITION_UNIQUE, async () => {
-        const [last] = await this.db
-          .select({ position: cards.position })
-          .from(cards)
-          .where(eq(cards.columnId, columnId))
-          .orderBy(desc(cards.position))
-          .limit(1);
-        const [card] = await this.db
-          .insert(cards)
-          .values({
-            columnId,
-            title: data.title,
-            description: data.description,
-            assigneeId: data.assigneeId,
-            dueDate: data.dueDate,
-            position: generateKeyBetween(last?.position ?? null, null),
-            createdBy: userId,
-          })
-          .returning();
-        return toCardInfo(card);
-      });
+      // Each attempt is its own transaction: after an error Postgres refuses every further
+      // query of the transaction, so a retry can't continue the failed one
+      return await withPositionRetry(CARD_POSITION_UNIQUE, () =>
+        this.db.transaction(async (tx) => {
+          await this.requireAssignee(tx, column.familyId, data.assigneeId);
+          const [last] = await tx
+            .select({ position: cards.position })
+            .from(cards)
+            .where(eq(cards.columnId, columnId))
+            .orderBy(desc(cards.position))
+            .limit(1);
+          const [card] = await tx
+            .insert(cards)
+            .values({
+              columnId,
+              title: data.title,
+              description: data.description,
+              assigneeId: data.assigneeId,
+              dueDate: data.dueDate,
+              position: generateKeyBetween(last?.position ?? null, null),
+              createdBy: userId,
+            })
+            .returning();
+          return toCardInfo(card);
+        }),
+      );
     } catch (err) {
       throw notFoundOnForeignKey(err, CARD_COLUMN_FK, 'Column not found');
     }
@@ -73,17 +76,20 @@ export class CardsService {
   // Changes only the fields that were sent. An empty body changes nothing
   async update(target: CardResource, userId: string, data: UpdateCardRequest): Promise<CardInfo> {
     if (Object.values(data).every((v) => v === undefined)) return toCardInfo(target.card);
-    if (data.assigneeId !== undefined) {
-      await this.requireAssignee(target.familyId, data.assigneeId);
-    }
 
-    // Drizzle leaves out keys whose value is undefined; null sets NULL
-    const [updated] = await this.db
-      .update(cards)
-      // The database's clock, like created_at (defaultNow()): the API's clock may drift from it
-      .set({ ...data, updatedAt: sql`now()` })
-      .where(this.stillAllowed(target, userId))
-      .returning();
+    const updated = await this.db.transaction(async (tx) => {
+      if (data.assigneeId !== undefined) {
+        await this.requireAssignee(tx, target.familyId, data.assigneeId);
+      }
+      // Drizzle leaves out keys whose value is undefined; null sets NULL
+      const [row] = await tx
+        .update(cards)
+        // The database's clock, like created_at (defaultNow()): the API's clock may drift from it
+        .set({ ...data, updatedAt: sql`now()` })
+        .where(this.stillAllowed(target, userId))
+        .returning();
+      return row;
+    });
     if (!updated) throw this.gone(target);
     return toCardInfo(updated);
   }
@@ -179,11 +185,12 @@ export class CardsService {
   }
 
   // The assignee must be a member of the board's family. The error has the same shape as a
-  // validation error, so the card form shows it under the assignee field.
-  // Stage 3: leaving a family must also clear the person's assignments
-  private async requireAssignee(familyId: string, assigneeId: string | null): Promise<void> {
+  // validation error, so the card form shows it under the assignee field. The check locks the
+  // membership (lockMember) until the card is written in the same transaction, so a removal of
+  // the person can't slip in between: it waits, then clears this card with their others
+  private async requireAssignee(tx: Tx, familyId: string, assigneeId: string | null) {
     if (assigneeId === null) return;
-    if (await this.families.getRole(familyId, assigneeId)) return;
+    if (await lockMember(tx, familyId, assigneeId)) return;
     const body: ValidationErrorResponse = {
       statusCode: 400,
       message: 'Validation failed',

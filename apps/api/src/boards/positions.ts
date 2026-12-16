@@ -5,7 +5,9 @@ import { isForeignKeyViolation, isUniqueViolation } from '../common/pg-errors';
 export const COLUMN_POSITION_UNIQUE = 'board_columns_board_id_position_key';
 export const CARD_POSITION_UNIQUE = 'cards_column_id_position_key';
 
-// Foreign keys whose violation means "the column or the board was deleted meanwhile"
+// Foreign keys whose violation means "the column, the board or the family was deleted meanwhile"
+// (a family is deleted when its last member leaves)
+export const BOARD_FAMILY_FK = 'boards_family_id_families_id_fk';
 export const COLUMN_BOARD_FK = 'board_columns_board_id_boards_id_fk';
 export const CARD_COLUMN_FK = 'cards_column_id_board_columns_id_fk';
 

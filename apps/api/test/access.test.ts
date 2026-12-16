@@ -25,10 +25,15 @@ function routes(ids: {
   columnId: string;
   cardId: string;
   inviteId: string;
+  memberId: string;
 }): Case[] {
-  const { familyId, boardId, columnId, cardId, inviteId } = ids;
+  const { familyId, boardId, columnId, cardId, inviteId, memberId } = ids;
+  const member = `/families/${familyId}/members/${memberId}`;
   return [
     ['GET', `/families/${familyId}`, undefined, 'Family not found'],
+    ['PATCH', member, { role: 'guest' }, 'Family not found'],
+    ['DELETE', member, undefined, 'Family not found'],
+    ['POST', `/families/${familyId}/leave`, undefined, 'Family not found'],
     ['GET', `/families/${familyId}/boards`, undefined, 'Family not found'],
     ['POST', `/families/${familyId}/boards`, { name: 'X' }, 'Family not found'],
     ['GET', `/families/${familyId}/invites`, undefined, 'Family not found'],
@@ -62,7 +67,7 @@ async function familySetup() {
     }),
     201,
   );
-  return { ...setup, inviteId: invite.id };
+  return { ...setup, inviteId: invite.id, memberId: setup.parent.id };
 }
 
 describe('a user outside the family', () => {
@@ -90,6 +95,7 @@ describe('a user outside the family', () => {
       columnId: randomUUID(),
       cardId: randomUUID(),
       inviteId: randomUUID(),
+      memberId: randomUUID(),
     };
     const real = routes(family);
     const fake = routes(missing);

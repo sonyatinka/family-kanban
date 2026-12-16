@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { AccessModule } from '../access/access.module';
-import { FamiliesModule } from '../families/families.module';
 import { BoardsController, FamilyBoardsController } from './boards.controller';
 import { BoardsService } from './boards.service';
 import { CardsController, ColumnCardsController } from './cards.controller';
@@ -10,8 +9,8 @@ import { ColumnsService } from './columns.service';
 
 // Boards with their columns and cards: one feature
 @Module({
-  // AccessModule: @Requires on every route. FamiliesService: is the assignee a family member
-  imports: [AccessModule, FamiliesModule],
+  // AccessModule: @Requires on every route
+  imports: [AccessModule],
   controllers: [
     FamilyBoardsController,
     BoardsController,

@@ -6,6 +6,7 @@ import type { BoardResource, FamilyResource } from '../access/resources';
 import { DB, type Database } from '../db/db.module';
 import { boardColumns, boards, cards } from '../db/schema';
 import { toBoardSummary, toCardInfo, toColumnSummary } from './mappers';
+import { BOARD_FAMILY_FK, notFoundOnForeignKey } from './positions';
 
 // Every new board starts with these columns; they can be renamed and deleted later
 const DEFAULT_COLUMNS = ['To do', 'In progress', 'Done'];
@@ -18,19 +19,27 @@ export class BoardsService {
 
   // A board with the default columns
   async create(family: FamilyResource, data: BoardNameRequest): Promise<BoardDetails> {
-    // The board and its columns in one transaction: no board without columns is left behind
-    const boardId = await this.db.transaction(async (tx) => {
-      const [board] = await tx
-        .insert(boards)
-        .values({ familyId: family.familyId, name: data.name })
-        .returning({ id: boards.id });
-      // ["a0", "a1", "a2"]: evenly spaced keys, so new columns fit in anywhere
-      const keys = generateNKeysBetween(null, null, DEFAULT_COLUMNS.length);
-      await tx
-        .insert(boardColumns)
-        .values(DEFAULT_COLUMNS.map((name, i) => ({ boardId: board.id, name, position: keys[i] })));
-      return board.id;
-    });
+    let boardId: string;
+    try {
+      // The board and its columns in one transaction: no board without columns is left behind
+      boardId = await this.db.transaction(async (tx) => {
+        const [board] = await tx
+          .insert(boards)
+          .values({ familyId: family.familyId, name: data.name })
+          .returning({ id: boards.id });
+        // ["a0", "a1", "a2"]: evenly spaced keys, so new columns fit in anywhere
+        const keys = generateNKeysBetween(null, null, DEFAULT_COLUMNS.length);
+        await tx
+          .insert(boardColumns)
+          .values(
+            DEFAULT_COLUMNS.map((name, i) => ({ boardId: board.id, name, position: keys[i] })),
+          );
+        return board.id;
+      });
+    } catch (err) {
+      // The last member left and deleted the family after the access check
+      throw notFoundOnForeignKey(err, BOARD_FAMILY_FK, 'Family not found');
+    }
     return this.read(boardId);
   }
 

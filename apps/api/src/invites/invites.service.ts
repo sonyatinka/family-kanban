@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   InternalServerErrorException,
@@ -7,12 +8,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
-import type {
-  CreatedInvite,
-  CreateInviteRequest,
-  FamilyDetails,
-  InvitePreview,
-  InviteSummary,
+import {
+  PERMISSIONS,
+  type CreatedInvite,
+  type CreateInviteRequest,
+  type FamilyDetails,
+  type InvitePreview,
+  type InviteSummary,
 } from '@family/shared';
 import type { FamilyResource } from '../access/resources';
 import { isUniqueViolation, pgError } from '../common/pg-errors';
@@ -20,6 +22,7 @@ import { randomToken, sha256 } from '../common/tokens';
 import { DB, type Database } from '../db/db.module';
 import { families, familyInvites, familyMembers, users } from '../db/schema';
 import { FamiliesService } from '../families/families.service';
+import { lockFamily, lockFamilyAs } from '../families/membership-locks';
 
 // Every wrong token gets the same answer: unknown, used, revoked and expired invites can't be
 // told apart, so a token tells nothing unless it is a working one
@@ -55,17 +58,27 @@ export class InvitesService {
     data: CreateInviteRequest,
   ): Promise<CreatedInvite> {
     const token = randomToken();
-    const [invite] = await this.db
-      .insert(familyInvites)
-      .values({
-        familyId: family.familyId,
-        tokenHash: sha256(token),
-        role: data.role,
-        createdBy: userId,
-        // Hours, not days: in SQL "N days" are calendar days, 23 or 25 hours across a DST change
-        expiresAt: sql`now() + make_interval(hours => ${data.expiresInDays * 24})`,
-      })
-      .returning({ id: familyInvites.id, expiresAt: familyInvites.expiresAt });
+    const invite = await this.db.transaction(async (tx) => {
+      // Under the family's lock, like the member changes: demoting or removing this parent
+      // revokes their unused invites under the same lock, so an invite created while that runs
+      // either comes first (and is revoked with the others) or finds the caller no longer a
+      // parent. The lock also keeps the family from being deleted until the insert is done
+      if ((await lockFamilyAs(tx, family.familyId, userId)) !== 'parent') {
+        throw new ForbiddenException(PERMISSIONS['invite.manage'].denied);
+      }
+      const [row] = await tx
+        .insert(familyInvites)
+        .values({
+          familyId: family.familyId,
+          tokenHash: sha256(token),
+          role: data.role,
+          createdBy: userId,
+          // Hours, not days: in SQL "N days" are calendar days, 23 or 25 hours across a DST change
+          expiresAt: sql`now() + make_interval(hours => ${data.expiresInDays * 24})`,
+        })
+        .returning({ id: familyInvites.id, expiresAt: familyInvites.expiresAt });
+      return row;
+    });
     return {
       id: invite.id,
       token,
@@ -138,13 +151,25 @@ export class InvitesService {
   // accepting the same link at once: the second UPDATE waits for the first one's row lock,
   // then finds used_at set and matches nothing. No check-then-act race.
   async accept(token: string, userId: string): Promise<FamilyDetails> {
+    const tokenHash = sha256(token);
     let familyId: string;
     try {
       familyId = await this.db.transaction(async (tx) => {
+        // Joining changes the family's members, so it takes the family's lock like the other
+        // member changes (lockFamily): the last member leaving can't delete the family while
+        // someone is joining it. The family first, then the invite, in the same order as that
+        // delete (family, then its invites by cascade), so the two can't deadlock
+        const [found] = await tx
+          .select({ familyId: familyInvites.familyId })
+          .from(familyInvites)
+          .where(and(eq(familyInvites.tokenHash, tokenHash), isActive()));
+        if (!found || !(await lockFamily(tx, found.familyId))) {
+          throw new NotFoundException(INVITE_NOT_FOUND);
+        }
         const [invite] = await tx
           .update(familyInvites)
           .set({ usedAt: sql`now()`, usedBy: userId })
-          .where(and(eq(familyInvites.tokenHash, sha256(token)), isActive()))
+          .where(and(eq(familyInvites.tokenHash, tokenHash), isActive()))
           .returning({ familyId: familyInvites.familyId, role: familyInvites.role });
         if (!invite) throw new NotFoundException(INVITE_NOT_FOUND);
         await tx
