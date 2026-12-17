@@ -6,6 +6,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import {
@@ -23,6 +24,7 @@ import { DB, type Database } from '../db/db.module';
 import { families, familyInvites, familyMembers, users } from '../db/schema';
 import { FamiliesService } from '../families/families.service';
 import { lockFamily, lockFamilyAs } from '../families/membership-locks';
+import { isDeletedUser, requireAdultAccount, USER_NOT_FOUND } from '../users/adult-account';
 
 // Every wrong token gets the same answer: unknown, used, revoked and expired invites can't be
 // told apart, so a token tells nothing unless it is a working one
@@ -151,6 +153,7 @@ export class InvitesService {
   // accepting the same link at once: the second UPDATE waits for the first one's row lock,
   // then finds used_at set and matches nothing. No check-then-act race.
   async accept(token: string, userId: string): Promise<FamilyDetails> {
+    await requireAdultAccount(this.db, userId, "A child account can't join other families");
     const tokenHash = sha256(token);
     let familyId: string;
     try {
@@ -179,6 +182,8 @@ export class InvitesService {
       });
     } catch (err) {
       if (err instanceof NotFoundException) throw err;
+      // The account was deleted after the check above; the rollback leaves the invite unused
+      if (isDeletedUser(err)) throw new UnauthorizedException(USER_NOT_FOUND);
       // Already a member of this family: the primary key (family_id, user_id) rejects the row.
       // The transaction is rolled back, so the invite stays unused for the person it was for
       if (isUniqueViolation(err)) throw new ConflictException('You are already in this family');

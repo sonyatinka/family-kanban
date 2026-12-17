@@ -3,7 +3,7 @@ import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import type { z } from 'zod';
 import { errorResponse, responseSchema, validationErrorResponse } from './openapi-schemas';
 
-type ErrorStatus = 400 | 401 | 403 | 404 | 409;
+type ErrorStatus = 400 | 401 | 403 | 404 | 409 | 429 | 503;
 
 interface ApiDocOptions {
   summary: string;

@@ -6,6 +6,7 @@ import type {
   CardInfo,
   CreatedInvite,
   FamilyDetails,
+  FamilyMemberInfo,
   FamilyRole,
 } from '@family/shared';
 import { API_PORT } from './config';
@@ -17,7 +18,7 @@ const BASE_URL = `http://localhost:${API_PORT}/api`;
 export const TEST_EMAIL_DOMAIN = 'claude-test.local';
 export const PASSWORD = 'test-password-123';
 
-export type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 // Nest's error body; a validation error (400) also has the messages by field
 export interface ErrorBody {
@@ -28,24 +29,53 @@ export interface ErrorBody {
 export interface Reply<T> {
   status: number;
   body: T;
+  headers: Headers;
+  // The cookies the answer sets, by name (the value only, without the attributes)
+  cookies: Record<string, string>;
 }
 
-// One request to the API. The body is sent as JSON; the answer is parsed if it has one
+// One request to the API. The body is sent as JSON; the answer is parsed if it has one.
+// fetch in Node keeps no cookies, so a test passes the ones it needs: { cookies: { name: value } }
 export async function call<T = ErrorBody>(
   method: Method,
   path: string,
-  { token, body }: { token?: string; body?: unknown } = {},
+  {
+    token,
+    body,
+    cookies,
+  }: { token?: string; body?: unknown; cookies?: Record<string, string> } = {},
 ): Promise<Reply<T>> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (cookies) {
+    headers.Cookie = Object.entries(cookies)
+      .map(([name, value]) => `${name}=${value}`)
+      .join('; ');
+  }
   const res = await fetch(BASE_URL + path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
-  return { status: res.status, body: parseBody(text) as T };
+  return {
+    status: res.status,
+    body: parseBody(text) as T,
+    headers: res.headers,
+    cookies: setCookies(res.headers),
+  };
+}
+
+// "family_device=abc; Max-Age=...; Path=/api/auth; HttpOnly" → { family_device: 'abc' }
+function setCookies(headers: Headers): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const line of headers.getSetCookie()) {
+    const pair = line.split(';')[0];
+    const eq = pair.indexOf('=');
+    result[pair.slice(0, eq)] = decodeURIComponent(pair.slice(eq + 1));
+  }
+  return result;
 }
 
 // JSON, or the text as is: Express answers an unknown route with HTML, and the test should
@@ -144,10 +174,53 @@ export async function joinFamily(
   return user;
 }
 
+// A child account, created by a parent of the family
+export async function createChild(
+  parentToken: string,
+  familyId: string,
+  pin = '1234',
+  name = 'Test Child',
+): Promise<FamilyMemberInfo> {
+  return expectStatus(
+    await call<FamilyMemberInfo>('POST', `/families/${familyId}/children`, {
+      token: parentToken,
+      body: { name, pin },
+    }),
+    201,
+  );
+}
+
+// A parent trusts "this browser"; returns the device's cookie, which the test sends itself
+export async function trustDevice(parentToken: string, familyId: string): Promise<DeviceCookie> {
+  const reply = await call('POST', `/families/${familyId}/devices`, {
+    token: parentToken,
+    body: { name: 'Kitchen tablet' },
+  });
+  expectStatus(reply, 201);
+  return { family_device: reply.cookies.family_device };
+}
+
+export type DeviceCookie = { family_device: string };
+
+export function pinLogin(device: DeviceCookie | undefined, userId: string, pin: string) {
+  return call<AuthResponse & ErrorBody>('POST', '/auth/pin-login', {
+    body: { userId, pin },
+    cookies: device,
+  });
+}
+
+// A logged-in child account: the family trusts a device, the child logs in on it with the PIN
+export async function childSession(parentToken: string, familyId: string): Promise<TestUser> {
+  const child = await createChild(parentToken, familyId);
+  const device = await trustDevice(parentToken, familyId);
+  const body = expectStatus(await pinLogin(device, child.userId, '1234'), 200);
+  return { id: child.userId, name: child.name, token: body.accessToken };
+}
+
 // Everything a request in a family could change, as the parent sees it: the family with its
 // members, its boards (a board created by someone who shouldn't could show only here), the
-// board with its columns and cards, and the invites. Compare it before and after requests
-// that must change nothing
+// board with its columns and cards, the invites and the devices. Compare it before and after
+// requests that must change nothing
 export async function familyState(family: {
   parent: { token: string };
   familyId: string;
@@ -159,6 +232,7 @@ export async function familyState(family: {
     `/families/${family.familyId}/boards`,
     `/boards/${family.boardId}`,
     `/families/${family.familyId}/invites`,
+    `/families/${family.familyId}/devices`,
   ];
   return Promise.all(urls.map(async (url) => expectStatus(await call('GET', url, { token }), 200)));
 }

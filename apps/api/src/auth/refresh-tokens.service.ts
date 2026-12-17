@@ -1,8 +1,10 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { and, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
+import { isForeignKeyViolation } from '../common/pg-errors';
 import { randomToken, sha256 } from '../common/tokens';
 import { DB, type Database, type Tx } from '../db/db.module';
-import { refreshTokens } from '../db/schema';
+import { refreshTokens, type User } from '../db/schema';
+import { lockAccount } from '../users/account-lock';
 
 // How long a refresh token lives. Every refresh issues a new one, so an active user is never
 // logged out, while a forgotten device is logged out after 30 days. Counted in hours: in SQL
@@ -13,6 +15,8 @@ export const REFRESH_TTL_HOURS = 30 * 24;
 // (or React StrictMode's double effect) refresh at the same time, one request wins, and the
 // others arrive with the old token milliseconds later.
 const REUSE_GRACE_SECONDS = 10;
+
+const TOKEN_USER_FK = 'refresh_tokens_user_id_users_id_fk';
 
 // The cookie's lifetime is REFRESH_TTL_HOURS too, as a Max-Age, so no expiry date is returned
 export interface IssuedRefreshToken {
@@ -32,12 +36,36 @@ export class RefreshTokensService {
     return this.insert(this.db, userId);
   }
 
+  // A session for an account whose state is checked again under the account's lock, in the same
+  // transaction as the token (see lockAccount): a new PIN set at the same moment either comes
+  // first (the check sees the new hash) or waits and then deletes this token. The check must be
+  // quick (compare, don't hash): the transaction holds the lock and a pool connection meanwhile.
+  // Returns null if the account is gone or the check fails
+  async issueChecked(
+    userId: string,
+    check: (user: User) => boolean,
+  ): Promise<IssuedRefreshToken | null> {
+    return this.db.transaction(async (tx) => {
+      const user = await lockAccount(tx, userId, 'key share');
+      if (!user || !check(user)) return null;
+      return this.insert(tx, userId);
+    });
+  }
+
   // Exchanges a refresh token for a new one (rotation). The old one is revoked and can't be reused.
   // Returns null if the token is unknown, expired or already used.
   async rotate(token: string): Promise<{ userId: string; next: IssuedRefreshToken } | null> {
     const hash = sha256(token);
 
     const result = await this.db.transaction(async (tx) => {
+      // The account's lock first, before the token row (see lockAccount). A token whose account
+      // is gone needs no lock: the UPDATE below finds no row
+      const [owner] = await tx
+        .select({ userId: refreshTokens.userId })
+        .from(refreshTokens)
+        .where(eq(refreshTokens.tokenHash, hash));
+      if (!owner || !(await lockAccount(tx, owner.userId, 'key share'))) return null;
+
       // Check and revoke in one atomic UPDATE: of two concurrent requests with the same
       // token, only one gets the row
       const [used] = await tx
@@ -100,11 +128,20 @@ export class RefreshTokensService {
 
   private async insert(db: Database | Tx, userId: string): Promise<IssuedRefreshToken> {
     const token = randomToken();
-    await db.insert(refreshTokens).values({
-      userId,
-      tokenHash: sha256(token),
-      expiresAt: sql`now() + make_interval(hours => ${REFRESH_TTL_HOURS})`,
-    });
+    try {
+      await db.insert(refreshTokens).values({
+        userId,
+        tokenHash: sha256(token),
+        expiresAt: sql`now() + make_interval(hours => ${REFRESH_TTL_HOURS})`,
+      });
+    } catch (err) {
+      // The account was deleted while it was logging in or refreshing (a parent removed a child
+      // account): no session to start, the same 401 as for an expired one
+      if (isForeignKeyViolation(err, TOKEN_USER_FK)) {
+        throw new UnauthorizedException('Session expired, please log in again');
+      }
+      throw err;
+    }
     return { token };
   }
 }

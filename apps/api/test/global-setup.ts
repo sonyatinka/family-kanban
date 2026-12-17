@@ -4,14 +4,16 @@ import { createWriteStream, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import Redis from 'ioredis';
 import { Client } from 'pg';
 import type { TestProject } from 'vitest/node';
 import { API_PORT, TEST_DATABASE, TEST_REDIS_DB } from './config';
 
 // Runs once before all test files (Vitest's globalSetup), in the main Vitest process:
 // 1. drops and creates the test database, so every run starts empty and nothing needs cleaning;
-// 2. applies the migrations from drizzle/, the same files `pnpm db:migrate` applies;
-// 3. starts the built API (dist/main.js) on API_PORT against that database.
+// 2. applies the migrations from drizzle/, the same files `pnpm db:migrate` applies, and
+//    empties the test Redis database (login attempt counters);
+// 3. starts the built API (dist/main.js) on API_PORT against those databases.
 // The returned function stops the API after the last test.
 export default async function setup(project: TestProject) {
   const root = project.config.root; // apps/api
@@ -35,6 +37,8 @@ export default async function setup(project: TestProject) {
   // A database can't be dropped while connected to it: connect to the maintenance database
   await recreateDatabase(withPath(devDatabaseUrl, '/postgres'));
   await applyMigrations(databaseUrl, path.join(root, 'drizzle'));
+  // Login attempt counters of the previous run live 15 minutes: start without them
+  await clearRedis(redisUrl);
 
   // The API's output goes to a file: a 500 in a test shows its stack trace there
   const logDir = path.join(root, 'test-results');
@@ -103,6 +107,17 @@ async function applyMigrations(databaseUrl: string, migrationsFolder: string) {
     await migrate(drizzle(client), { migrationsFolder });
   } finally {
     await client.end();
+  }
+}
+
+// Only the test database number (TEST_REDIS_DB): FLUSHDB empties one database, not the server
+async function clearRedis(redisUrl: string) {
+  const redis = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 1 });
+  try {
+    await redis.connect();
+    await redis.flushdb();
+  } finally {
+    redis.disconnect();
   }
 }
 

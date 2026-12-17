@@ -33,8 +33,10 @@ export const PERMISSIONS = {
   },
   // Create, list and revoke invite links
   'invite.manage': { grants: PARENTS_ONLY, denied: 'Only parents can manage invites' },
-  // Change a member's role, remove a member
+  // Change a member's role, remove a member, create a child account and set its PIN
   'member.manage': { grants: PARENTS_ONLY, denied: 'Only parents can manage members' },
+  // Trust a device for children's PIN logins, list and revoke trusted devices
+  'device.manage': { grants: PARENTS_ONLY, denied: 'Only parents can manage devices' },
   // Leave the family oneself. The last parent can't while others stay (409, not 403)
   'family.leave': { grants: EVERYONE, denied: "You can't leave this family" },
 } as const satisfies Record<string, Permission>;

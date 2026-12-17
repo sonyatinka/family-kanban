@@ -28,7 +28,7 @@ export class FamiliesController {
     summary: 'Create a family; I become its parent',
     status: 201,
     returns: familyDetailsSchema,
-    errors: { 400: 'Invalid family name' },
+    errors: { 400: 'Invalid family name', 409: 'I am a child account' },
   })
   create(
     @CurrentUser() user: AuthUser,

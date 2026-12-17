@@ -3,17 +3,30 @@ import {
   Injectable,
   InternalServerErrorException,
   Logger,
+  NotFoundException,
   OnModuleInit,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
-import type { AuthResponse, LoginRequest, PublicUser, RegisterRequest } from '@family/shared';
+import type {
+  AuthResponse,
+  LoginRequest,
+  PinLoginRequest,
+  PublicUser,
+  RegisterRequest,
+  TrustedDevice,
+} from '@family/shared';
 import { isUniqueViolation, pgError } from '../common/pg-errors';
 import type { User } from '../db/schema';
+import { DevicesService } from '../devices/devices.service';
 import { toPublicUser, UsersService } from '../users/users.service';
 import type { AccessTokenPayload } from './jwt-auth.guard';
+import { LoginLimiter, passwordKey, pinKey } from './login-limiter';
 import { RefreshTokensService, type IssuedRefreshToken } from './refresh-tokens.service';
+
+const DEVICE_NOT_TRUSTED = 'This device is not trusted by a family: ask a parent to trust it';
+const WRONG_PIN = 'Wrong PIN';
 
 // What the service hands to the controller: the response body and the refresh token
 // that the controller puts into a cookie
@@ -32,6 +45,8 @@ export class AuthService implements OnModuleInit {
     private readonly users: UsersService,
     private readonly refreshTokens: RefreshTokensService,
     private readonly jwt: JwtService,
+    private readonly limiter: LoginLimiter,
+    private readonly devices: DevicesService,
   ) {}
 
   async onModuleInit() {
@@ -61,6 +76,10 @@ export class AuthService implements OnModuleInit {
   }
 
   async login(data: LoginRequest): Promise<AuthResult> {
+    // Counted for unknown emails too: a 429 only for registered ones would reveal who is
+    const key = passwordKey(data.email);
+    await this.limiter.hit(key);
+
     const user = await this.users.findByEmail(data.email);
 
     // Even without a user, verify the password against the dummy hash. Otherwise "no such email"
@@ -70,7 +89,55 @@ export class AuthService implements OnModuleInit {
     // The same message for "no user" and "wrong password", for the same reason
     if (!user || !ok) throw new UnauthorizedException('Invalid email or password');
 
+    await this.limiter.reset(key);
     return this.startSession(user);
+  }
+
+  // A child logs in on a trusted device: the profile picked on the device's page and the PIN
+  async pinLogin(deviceToken: string | undefined, data: PinLoginRequest): Promise<AuthResult> {
+    const device = deviceToken ? await this.devices.findTrusted(deviceToken) : undefined;
+    if (!device) throw new UnauthorizedException(DEVICE_NOT_TRUSTED);
+
+    const child = await this.users.findChildAccount(data.userId, device.familyId);
+    if (!child) {
+      // Not a child of the device's family: nothing to guess here, so nothing is counted.
+      // Counting it would let any family's device lock out another family's child. The dummy
+      // hash keeps the answer as slow as a wrong PIN
+      await argon2.verify(this.dummyHash, data.pin);
+      throw new UnauthorizedException(WRONG_PIN);
+    }
+
+    // Only a device of the child's own family spends the child's attempts
+    const key = pinKey(child.id);
+    await this.limiter.hit(key);
+    // findChildAccount returns only accounts with a PIN; the fallback only satisfies the type
+    const pinHash = child.pinHash ?? this.dummyHash;
+    if (!(await argon2.verify(pinHash, data.pin))) throw new UnauthorizedException(WRONG_PIN);
+    // The session is issued under the account's lock, and only if the PIN it was checked against
+    // is still the account's PIN (lockAccount): a parent setting a new PIN at this moment either
+    // waits and then deletes this session, or wins, and the old PIN starts nothing. The slow
+    // argon2 check stays outside the transaction
+    const refreshToken = await this.refreshTokens.issueChecked(
+      child.id,
+      (account) => account.pinHash === pinHash,
+    );
+    if (!refreshToken) throw new UnauthorizedException(WRONG_PIN);
+
+    await this.limiter.reset(key);
+    return {
+      body: { accessToken: await this.signAccessToken(child), user: toPublicUser(child) },
+      refreshToken,
+    };
+  }
+
+  // What a trusted device's login page shows
+  async device(deviceToken: string | undefined): Promise<TrustedDevice> {
+    const device = deviceToken ? await this.devices.findTrusted(deviceToken) : undefined;
+    if (!device) throw new NotFoundException(DEVICE_NOT_TRUSTED);
+    return {
+      familyName: device.familyName,
+      profiles: await this.devices.profiles(device.familyId),
+    };
   }
 
   // A new access token for the refresh token from the cookie. The refresh token changes too (rotation)

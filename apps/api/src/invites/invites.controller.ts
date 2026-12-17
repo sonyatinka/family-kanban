@@ -115,7 +115,7 @@ export class InvitesController {
     returns: familyDetailsSchema,
     errors: {
       404: 'The link does not work: unknown, used, revoked or expired',
-      409: 'I am already in this family (the invite stays unused)',
+      409: 'I am already in this family (the invite stays unused), or I am a child account',
     },
   })
   accept(@CurrentUser() user: AuthUser, @Param('token') token: string): Promise<FamilyDetails> {

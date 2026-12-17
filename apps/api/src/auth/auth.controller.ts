@@ -1,39 +1,50 @@
-import { Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Post, Req, Res, UseFilters } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { CookieOptions, Request, Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import {
   authResponseSchema,
   loginSchema,
+  pinLoginSchema,
   publicUserSchema,
   registerSchema,
+  trustedDeviceSchema,
   type AuthResponse,
   type LoginRequest,
+  type PinLoginRequest,
   type PublicUser,
   type RegisterRequest,
+  type TrustedDevice,
 } from '@family/shared';
 import { ZodBody } from '../common/zod-body.decorator';
+import { DEVICE_COOKIE, deviceCookieOptions, readDeviceCookie } from '../devices/device-cookie';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { CurrentUser, Public, type AuthUser } from './auth.decorators';
 import { AuthService, type AuthResult } from './auth.service';
+import { LOGIN_ATTEMPTS, TooManyAttemptsFilter } from './login-limiter';
 import { REFRESH_TTL_HOURS } from './refresh-tokens.service';
 
 const REFRESH_COOKIE = 'refresh_token';
+const TOO_MANY = `${LOGIN_ATTEMPTS} failed attempts in 15 minutes; Retry-After says when to try again`;
+const NO_REDIS = 'Redis is down, so attempts can not be counted';
 
 @ApiTags('auth')
 @Controller('auth')
+@UseFilters(TooManyAttemptsFilter)
 export class AuthController {
   private readonly cookieOptions: CookieOptions;
+  private readonly secure: boolean;
 
   constructor(
     private readonly auth: AuthService,
     config: ConfigService,
   ) {
+    // HTTPS only. Locally we use HTTP, so this is on in production only
+    this.secure = config.get('NODE_ENV') === 'production';
     this.cookieOptions = {
       // Page JavaScript can't see the cookie, so XSS can't steal it
       httpOnly: true,
-      // HTTPS only. Locally we use HTTP, so this is on in production only
-      secure: config.get('NODE_ENV') === 'production',
+      secure: this.secure,
       // The browser won't send the cookie with a request started from another site: CSRF protection
       sameSite: 'strict',
       // The cookie goes only to /api/auth/*, not with every API request
@@ -70,6 +81,8 @@ export class AuthController {
     errors: {
       400: 'Malformed email, or an empty or too long password',
       401: 'Invalid email or password',
+      429: TOO_MANY,
+      503: NO_REDIS,
     },
   })
   async login(
@@ -77,6 +90,49 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse> {
     return this.withCookie(res, await this.auth.login(body));
+  }
+
+  // GET /api/auth/device → the family and its children's profiles, on a trusted device
+  @Public()
+  @Get('device')
+  @ApiDoc({
+    summary: "A trusted device's login page",
+    description: 'Reads the family_device cookie, set when a parent trusted this browser.',
+    status: 200,
+    returns: trustedDeviceSchema,
+    errors: { 404: 'No cookie, or the device was revoked' },
+  })
+  device(@Req() req: Request): Promise<TrustedDevice> {
+    return this.auth.device(readDeviceCookie(req));
+  }
+
+  // POST /api/auth/pin-login → 200, as login; only on a trusted device
+  @Public()
+  @Post('pin-login')
+  @HttpCode(HttpStatus.OK)
+  @ApiDoc({
+    summary: 'Log in to a child account with a PIN',
+    description:
+      'Needs the family_device cookie. Sets the refresh_token cookie and renews the device cookie.',
+    status: 200,
+    returns: authResponseSchema,
+    errors: {
+      400: 'Invalid profile id, or an empty or too long PIN',
+      401: 'The device is not trusted, or a wrong PIN or profile',
+      429: TOO_MANY,
+      503: NO_REDIS,
+    },
+  })
+  async pinLogin(
+    @ZodBody(pinLoginSchema) body: PinLoginRequest,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<AuthResponse> {
+    const deviceToken = readDeviceCookie(req);
+    const result = await this.auth.pinLogin(deviceToken, body);
+    // Renew the cookie's lifetime: a device the children use doesn't lose its trust
+    if (deviceToken) res.cookie(DEVICE_COOKIE, deviceToken, deviceCookieOptions(this.secure));
+    return this.withCookie(res, result);
   }
 
   // POST /api/auth/refresh → 200 and a new access token. Public: the access token has already

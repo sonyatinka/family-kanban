@@ -3,6 +3,7 @@
 
 export * from './auth';
 export * from './boards';
+export * from './devices';
 export * from './families';
 export * from './health';
 export * from './invites';

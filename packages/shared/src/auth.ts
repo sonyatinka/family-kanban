@@ -42,13 +42,27 @@ export const loginSchema = z.object({
 export type RegisterRequest = z.infer<typeof registerSchema>;
 export type LoginRequest = z.infer<typeof loginSchema>;
 
+// A child's PIN: 4 to 6 digits, the parent picks the length (4 for a small child, 6 is harder
+// to guess). A PIN alone is weak, so the API also limits attempts and accepts a PIN only from
+// a device a parent has trusted
+export const pinSchema = z.string().regex(/^\d{4,6}$/, 'The PIN must be 4 to 6 digits');
+
+// A child logs in on a trusted device: picks their profile (the id) and types the PIN.
+// No format rule on the PIN here, like the password on login: a wrong one is just wrong
+export const pinLoginSchema = z.object({
+  userId: z.uuid('Choose a profile'),
+  pin: z.string().min(1, 'Enter the PIN').max(6, 'The PIN is too long'),
+});
+
+export type PinLoginRequest = z.infer<typeof pinLoginSchema>;
+
 // Response schemas describe what the API sends back. The types are inferred from them, and the
 // API builds its Swagger docs from them. Nothing parses responses with them yet (API tests will)
 
-// A user in API responses: no password hash
+// A user in API responses: no password or PIN hash
 export const publicUserSchema = z.object({
   id: z.uuid(),
-  email: z.email(),
+  email: z.email().nullable().describe('null for a child account, which logs in with a PIN'),
   name: z.string(),
   createdAt: z.iso.datetime(),
 });

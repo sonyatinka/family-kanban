@@ -3,6 +3,7 @@ import type { BoardDetails, CardInfo, CreatedInvite, FamilyRole } from '@family/
 import {
   boardSetup,
   call,
+  childSession,
   expectStatus,
   familyState,
   joinFamily,
@@ -14,18 +15,20 @@ import {
 
 // What each role may do inside its family (PERMISSIONS in @family/shared): a parent everything;
 // a child and a guest see the boards, add cards, and change, move and delete only the cards
-// they created or that are assigned to them
+// they created or that are assigned to them. The child role is checked twice: as an adult who
+// joined with a child invite, and as a child account logged in with a PIN on a trusted device
 
 const BOARDS = 'Only parents can manage boards';
 const COLUMNS = 'Only parents can manage columns';
 const INVITES = 'Only parents can manage invites';
 const MEMBERS_ONLY_PARENTS = 'Only parents can manage members';
+const DEVICES = 'Only parents can manage devices';
 const NOT_MINE = 'You can only change cards you created or that are assigned to you';
 
-const MEMBERS = ['child', 'guest'] as const;
+const MEMBERS = ['child', 'guest', 'childAccount'] as const;
 
-// A family with a board, a parent's card nobody is assigned to, an invite, and a child and a
-// guest who joined through invites
+// A family with a board, a parent's card nobody is assigned to, an invite, a child and a guest
+// who joined through invites, and a child account logged in on a trusted device
 async function familyWithMembers() {
   const family = await boardSetup();
   const invite = expectStatus(
@@ -37,7 +40,19 @@ async function familyWithMembers() {
   );
   const child = await joinFamily(family.parent.token, family.familyId, 'child');
   const guest = await joinFamily(family.parent.token, family.familyId, 'guest');
-  return { ...family, inviteId: invite.id, members: { child, guest } };
+  const childAccount = await childSession(family.parent.token, family.familyId);
+  const [device] = expectStatus(
+    await call<{ id: string }[]>('GET', `/families/${family.familyId}/devices`, {
+      token: family.parent.token,
+    }),
+    200,
+  );
+  return {
+    ...family,
+    inviteId: invite.id,
+    deviceId: device.id,
+    members: { child, guest, childAccount },
+  };
 }
 
 type Family = Awaited<ReturnType<typeof familyWithMembers>>;
@@ -59,12 +74,19 @@ async function getBoard(token: string, boardId: string): Promise<BoardDetails> {
 
 // The routes only parents may use, with bodies that would pass validation
 function parentRoutes(family: Family): [Method, string, unknown, string][] {
-  const { familyId, boardId, columnId, inviteId } = family;
+  const { familyId, boardId, columnId, inviteId, deviceId } = family;
   // The guest: a member who could really be promoted or removed if the check let it through
   const guest = `/families/${familyId}/members/${family.members.guest.id}`;
+  const pin = `/families/${familyId}/children/${family.members.childAccount.id}/pin`;
+  const devices = `/families/${familyId}/devices`;
   return [
     ['PATCH', guest, { role: 'parent' }, MEMBERS_ONLY_PARENTS],
     ['DELETE', guest, undefined, MEMBERS_ONLY_PARENTS],
+    ['POST', `/families/${familyId}/children`, { name: 'Mine', pin: '1111' }, MEMBERS_ONLY_PARENTS],
+    ['PUT', pin, { pin: '1111' }, MEMBERS_ONLY_PARENTS],
+    ['GET', devices, undefined, DEVICES],
+    ['POST', devices, { name: 'Mine' }, DEVICES],
+    ['DELETE', `${devices}/${deviceId}`, undefined, DEVICES],
     ['POST', `/families/${familyId}/boards`, { name: 'Mine' }, BOARDS],
     ['PATCH', `/boards/${boardId}`, { name: 'Mine' }, BOARDS],
     ['DELETE', `/boards/${boardId}`, undefined, BOARDS],
@@ -88,7 +110,7 @@ function cardRoutes(cardId: string, columnId: string): [Method, string, unknown]
 }
 
 describe('a child and a guest', () => {
-  it("can't manage boards, columns or invites, and the 403s change nothing", async () => {
+  it("can't manage boards, columns, invites, members or devices; the 403s change nothing", async () => {
     const family = await familyWithMembers();
     const before = await familyState(family);
 
@@ -177,6 +199,7 @@ describe('a child and a guest', () => {
     const others: Record<(typeof MEMBERS)[number], string[]> = {
       child: [family.cardId, guestsCard.id],
       guest: [family.cardId, childsCard.id],
+      childAccount: [family.cardId, childsCard.id, guestsCard.id],
     };
     const before = await familyState(family);
 
@@ -282,7 +305,8 @@ describe('the checks', () => {
     const outsider = await register('Outsider');
     const tokens: Record<FamilyRole | 'outsider', TestUser> = {
       parent: family.parent,
-      ...family.members,
+      child: family.members.child,
+      guest: family.members.guest,
       outsider,
     };
     const rename = (who: keyof typeof tokens, boardId: string) =>

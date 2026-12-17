@@ -4,6 +4,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { and, asc, eq } from 'drizzle-orm';
 import type {
@@ -16,6 +17,7 @@ import type {
 import { pgError } from '../common/pg-errors';
 import { DB, type Database } from '../db/db.module';
 import { families, familyMembers, users } from '../db/schema';
+import { isDeletedUser, requireAdultAccount, USER_NOT_FOUND } from '../users/adult-account';
 
 @Injectable()
 export class FamiliesService {
@@ -25,6 +27,7 @@ export class FamiliesService {
 
   // The creator of a family becomes a parent in it
   async create(userId: string, data: CreateFamilyRequest): Promise<FamilyDetails> {
+    await requireAdultAccount(this.db, userId, "A child account can't create families");
     let familyId: string;
     try {
       // The family and its first member in one transaction: if the member insert fails,
@@ -38,6 +41,7 @@ export class FamiliesService {
         return family.id;
       });
     } catch (err) {
+      if (isDeletedUser(err)) throw new UnauthorizedException(USER_NOT_FOUND);
       // A new family can't conflict with anything: a person may be in several families
       this.logger.error(`Failed to create a family: ${pgError(err).code ?? 'unknown error'}`);
       throw new InternalServerErrorException();

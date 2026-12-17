@@ -30,6 +30,14 @@ export default async function globalTeardown() {
     );
     // The users' refresh tokens go with them (ON DELETE CASCADE)
     await client.query('DELETE FROM users WHERE email LIKE $1', [emails]);
+    // Child accounts have no email to match. The ones of the families deleted above are left
+    // with no family; a real child account never is (removing it from its family deletes it,
+    // and a family can't be deleted while it has a child account and a parent)
+    await client.query(
+      `DELETE FROM users u
+       WHERE u.email IS NULL
+         AND NOT EXISTS (SELECT 1 FROM family_members m WHERE m.user_id = u.id)`,
+    );
   } finally {
     await client.end();
   }

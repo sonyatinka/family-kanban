@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import type { CreatedInvite } from '@family/shared';
+import type { CreatedInvite, DeviceInfo } from '@family/shared';
 import {
   boardSetup,
   call,
@@ -10,6 +10,7 @@ import {
   joinFamily,
   register,
   statusAndMessage,
+  trustDevice,
   type Method,
 } from './helpers';
 
@@ -26,14 +27,21 @@ function routes(ids: {
   cardId: string;
   inviteId: string;
   memberId: string;
+  deviceId: string;
 }): Case[] {
-  const { familyId, boardId, columnId, cardId, inviteId, memberId } = ids;
+  const { familyId, boardId, columnId, cardId, inviteId, memberId, deviceId } = ids;
   const member = `/families/${familyId}/members/${memberId}`;
+  const devices = `/families/${familyId}/devices`;
   return [
     ['GET', `/families/${familyId}`, undefined, 'Family not found'],
     ['PATCH', member, { role: 'guest' }, 'Family not found'],
     ['DELETE', member, undefined, 'Family not found'],
     ['POST', `/families/${familyId}/leave`, undefined, 'Family not found'],
+    ['POST', `/families/${familyId}/children`, { name: 'X', pin: '1234' }, 'Family not found'],
+    ['PUT', `/families/${familyId}/children/${memberId}/pin`, { pin: '1234' }, 'Family not found'],
+    ['GET', devices, undefined, 'Family not found'],
+    ['POST', devices, { name: 'X' }, 'Family not found'],
+    ['DELETE', `${devices}/${deviceId}`, undefined, 'Family not found'],
     ['GET', `/families/${familyId}/boards`, undefined, 'Family not found'],
     ['POST', `/families/${familyId}/boards`, { name: 'X' }, 'Family not found'],
     ['GET', `/families/${familyId}/invites`, undefined, 'Family not found'],
@@ -67,7 +75,14 @@ async function familySetup() {
     }),
     201,
   );
-  return { ...setup, inviteId: invite.id, memberId: setup.parent.id };
+  await trustDevice(setup.parent.token, setup.familyId);
+  const [device] = expectStatus(
+    await call<DeviceInfo[]>('GET', `/families/${setup.familyId}/devices`, {
+      token: setup.parent.token,
+    }),
+    200,
+  );
+  return { ...setup, inviteId: invite.id, memberId: setup.parent.id, deviceId: device.id };
 }
 
 describe('a user outside the family', () => {
@@ -96,6 +111,7 @@ describe('a user outside the family', () => {
       cardId: randomUUID(),
       inviteId: randomUUID(),
       memberId: randomUUID(),
+      deviceId: randomUUID(),
     };
     const real = routes(family);
     const fake = routes(missing);
@@ -104,7 +120,11 @@ describe('a user outside the family', () => {
       const [, fakeUrl, fakeBody] = fake[i];
       const someoneElses = await call(method, url, { token: outsider.token, body });
       const nonexistent = await call(method, fakeUrl, { token: outsider.token, body: fakeBody });
-      expect(someoneElses, `${method} ${url}`).toEqual(nonexistent);
+      // The status and the body; headers such as Date differ between any two answers
+      expect({ status: someoneElses.status, body: someoneElses.body }, `${method} ${url}`).toEqual({
+        status: nonexistent.status,
+        body: nonexistent.body,
+      });
     }
   });
 

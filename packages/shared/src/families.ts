@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { pinSchema } from './auth';
 import { requiredText } from './text';
 
 export const createFamilySchema = z.object({
@@ -18,6 +19,20 @@ export const updateMemberRoleSchema = z.object({ role: familyRoleSchema });
 
 export type UpdateMemberRoleRequest = z.infer<typeof updateMemberRoleSchema>;
 
+// A parent creates an account for a child: no email or password, a name and a PIN. The child
+// joins the family with the role "child" and logs in on a trusted device (devices.ts)
+export const createChildSchema = z.object({
+  name: requiredText('Name', 100, "Enter the child's name"),
+  pin: pinSchema,
+});
+
+export type CreateChildRequest = z.infer<typeof createChildSchema>;
+
+// A parent sets a new PIN for a child (a forgotten one, or after a lockout)
+export const setPinSchema = z.object({ pin: pinSchema });
+
+export type SetPinRequest = z.infer<typeof setPinSchema>;
+
 // A family in the "my families" list, with my role in it.
 // A person can be in several families
 export const familySummarySchema = z.object({
@@ -32,7 +47,7 @@ export type FamilySummary = z.infer<typeof familySummarySchema>;
 export const familyMemberInfoSchema = z.object({
   userId: z.uuid(),
   name: z.string(),
-  email: z.email(),
+  email: z.email().nullable().describe('null for a child account, which logs in with a PIN'),
   role: familyRoleSchema,
   joinedAt: z.iso.datetime(),
 });

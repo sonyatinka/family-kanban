@@ -58,7 +58,10 @@ Content-Type: application/json
   "password": "{{password}}"
 }
 
-### Wrong password → 401. Compare the response time with the next request
+### Wrong password → 401. Compare the response time with the next request.
+# The 6th failure in 15 minutes → 429 with Retry-After, even with the right password; a
+# successful login clears the count. Locked yourself out? Wait, or run in the repo root:
+# docker compose exec redis redis-cli DEL login:email:sofia@test.local
 POST {{api}}/auth/login
 Content-Type: application/json
 
@@ -250,6 +253,84 @@ Authorization: Bearer {{login.response.body.accessToken}}
 ### I leave while others stay → 409. As the last member → 204, and the family is deleted with
 # its boards: try it on a family made for that
 POST {{api}}/families/{{myFamilies.response.body.$[0].id}}/leave
+Authorization: Bearer {{login.response.body.accessToken}}
+
+# ─── Child accounts and trusted devices ──────────────────────────────────────
+# A parent creates a child account (a name and a PIN, no email) and trusts this "browser"; the
+# child then picks the profile and logs in with the PIN. REST Client keeps cookies between
+# requests, so the family_device cookie from "Trust this device" goes with the requests below.
+
+### Create a child account → 201, a member with email null and the role child. PIN: 4 to 6 digits
+# @name child
+POST {{api}}/families/{{myFamilies.response.body.$[0].id}}/children
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Masha",
+  "pin": "1234"
+}
+
+### Trust this device → 201 and the family_device cookie (httpOnly, path /api/auth)
+POST {{api}}/families/{{myFamilies.response.body.$[0].id}}/devices
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Kitchen tablet"
+}
+
+### The device's login page → 200: the family name and its children's profiles. No cookie → 404
+GET {{api}}/auth/device
+
+### Log in as the child → 200, like a login. Wrong PIN → 401; the 6th failure → 429
+# @name childLogin
+POST {{api}}/auth/pin-login
+Content-Type: application/json
+
+{
+  "userId": "{{child.response.body.userId}}",
+  "pin": "1234"
+}
+
+### The child is a child: may see the boards, may not make one → 403
+POST {{api}}/families/{{myFamilies.response.body.$[0].id}}/boards
+Authorization: Bearer {{childLogin.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "name": "Mine"
+}
+
+### A new PIN → 204: logs the child out everywhere and clears the failed attempts
+PUT {{api}}/families/{{myFamilies.response.body.$[0].id}}/children/{{child.response.body.userId}}/pin
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "pin": "5678"
+}
+
+### Make the child account a guest → 409: a child account can only be a child
+PATCH {{api}}/families/{{myFamilies.response.body.$[0].id}}/members/{{child.response.body.userId}}
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "role": "guest"
+}
+
+### Trusted devices → 200 (parents only)
+# @name devices
+GET {{api}}/families/{{myFamilies.response.body.$[0].id}}/devices
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### Revoke the first device → 204: no more PIN logins there. Again → 404
+DELETE {{api}}/families/{{myFamilies.response.body.$[0].id}}/devices/{{devices.response.body.$[0].id}}
+Authorization: Bearer {{login.response.body.accessToken}}
+
+### Remove the child account → 204: the account is deleted, its cards stay
+DELETE {{api}}/families/{{myFamilies.response.body.$[0].id}}/members/{{child.response.body.userId}}
 Authorization: Bearer {{login.response.body.accessToken}}
 
 # ─── Boards ──────────────────────────────────────────────────────────────────

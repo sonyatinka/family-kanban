@@ -5,9 +5,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import * as argon2 from 'argon2';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
-import { PERMISSIONS, type FamilyMemberInfo, type FamilyRole } from '@family/shared';
+import {
+  PERMISSIONS,
+  type CreateChildRequest,
+  type FamilyMemberInfo,
+  type FamilyRole,
+} from '@family/shared';
 import type { FamilyResource } from '../access/resources';
+import { LoginLimiter, pinKey } from '../auth/login-limiter';
 import { DB, type Database, type Tx } from '../db/db.module';
 import {
   boardColumns,
@@ -16,23 +23,83 @@ import {
   families,
   familyInvites,
   familyMembers,
+  refreshTokens,
   users,
 } from '../db/schema';
+import { lockAccount } from '../users/account-lock';
 import { lockFamilyAs } from './membership-locks';
 
 const LAST_PARENT = 'A family needs a parent: make someone else a parent first';
+const CHILD_ACCOUNT_ROLE = 'A child account can only have the child role';
+const CHILD_CANT_LEAVE = "A child account can't leave by itself: ask a parent to remove it";
+const NOT_A_CHILD_ACCOUNT = 'This member logs in with a password, not a PIN';
 
-// Changing roles, removing members and leaving. Rules:
+// Changing roles, removing members and leaving; child accounts. Rules:
 // - a family always has a parent while anyone is in it (409 otherwise);
 // - the last member leaving deletes the family with its boards, cards and invites;
 // - a person who leaves or is removed is no longer the assignee of the family's cards;
 // - a parent who stops being one (removed, left, or made a child or a guest) loses the invites
-//   they created and nobody has used yet: a "parent" link would let them back in as a parent.
+//   they created and nobody has used yet: a "parent" link would let them back in as a parent;
+// - a child account (PIN, no email) is created by a parent, always has the child role, can't
+//   leave by itself, and is deleted when it is removed from the family.
 // Each change runs in one transaction under lockFamily, so changes to one family's members run
 // one at a time and the "another parent" check can't be outrun.
 @Injectable()
 export class MembersService {
-  constructor(@Inject(DB) private readonly db: Database) {}
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    private readonly limiter: LoginLimiter,
+  ) {}
+
+  // A child account: a person without an email who logs in with a PIN on a trusted device. The
+  // argon2 hash is computed before the transaction: it takes a moment and needs no lock
+  async createChild(
+    family: FamilyResource,
+    callerId: string,
+    data: CreateChildRequest,
+  ): Promise<FamilyMemberInfo> {
+    const pinHash = await argon2.hash(data.pin);
+    return this.db.transaction(async (tx) => {
+      // A new member, so the family's lock like every member change; it also keeps the family
+      // from being deleted under the inserts
+      await this.lock(tx, family.familyId, callerId);
+      const [child] = await tx
+        .insert(users)
+        .values({ name: data.name, pinHash })
+        .returning({ id: users.id });
+      await tx
+        .insert(familyMembers)
+        .values({ familyId: family.familyId, userId: child.id, role: 'child' });
+      return this.info(tx, family.familyId, child.id);
+    });
+  }
+
+  // A new PIN for a child account: it logs the child out everywhere and clears the failed
+  // attempts, so a parent can let a locked-out child in at once
+  async setPin(
+    family: FamilyResource,
+    callerId: string,
+    userId: string,
+    pin: string,
+  ): Promise<void> {
+    const pinHash = await argon2.hash(pin);
+    await this.db.transaction(async (tx) => {
+      await this.lock(tx, family.familyId, callerId);
+      const member = await this.memberOf(tx, family.familyId, userId);
+      if (!member.childAccount) throw new ConflictException(NOT_A_CHILD_ACCOUNT);
+      // Waits for a PIN login or a refresh in flight (lockAccount), so the DELETE of the tokens
+      // below sees the token it has just inserted; one that starts later sees the new PIN
+      await lockAccount(tx, userId, 'update');
+      await tx.update(users).set({ pinHash }).where(eq(users.id, userId));
+      // Deleted, not revoked: a revoked token used again more than 10 s later counts as theft
+      // and logs the account out everywhere (handleReuse), so every device the new PIN locked
+      // out would end the child's new session the next time it opened. A deleted token is just
+      // unknown: 401, nothing else
+      await tx.delete(refreshTokens).where(eq(refreshTokens.userId, userId));
+    });
+    // After the commit: if the transaction failed, the old PIN's lockout stays
+    await this.limiter.reset(pinKey(userId));
+  }
 
   async changeRole(
     family: FamilyResource,
@@ -42,7 +109,9 @@ export class MembersService {
   ): Promise<FamilyMemberInfo> {
     return this.db.transaction(async (tx) => {
       await this.lock(tx, family.familyId, callerId);
-      const current = await this.roleOf(tx, family.familyId, userId);
+      const { role: current, childAccount } = await this.memberOf(tx, family.familyId, userId);
+      // A PIN of 4 digits guards the account: it must not manage the family or join others
+      if (childAccount && role !== 'child') throw new ConflictException(CHILD_ACCOUNT_ROLE);
       if (current === 'parent' && role !== 'parent') {
         await this.requireAnotherParent(tx, family.familyId, userId);
         await this.revokeInvites(tx, family.familyId, userId);
@@ -71,12 +140,16 @@ export class MembersService {
     await this.db.transaction(async (tx) => {
       // Anyone may leave, so no role to check, only that the caller is still in the family
       await lockFamilyAs(tx, family.familyId, userId);
+      // Leaving would delete the account (see removeMember): that is a parent's decision
+      if ((await this.memberOf(tx, family.familyId, userId)).childAccount) {
+        throw new ConflictException(CHILD_CANT_LEAVE);
+      }
       await this.removeMember(tx, family.familyId, userId);
     });
   }
 
   private async removeMember(tx: Tx, familyId: string, userId: string): Promise<void> {
-    const role = await this.roleOf(tx, familyId, userId);
+    const { role, childAccount } = await this.memberOf(tx, familyId, userId);
     const others = await tx
       .select({ role: familyMembers.role })
       .from(familyMembers)
@@ -108,6 +181,19 @@ export class MembersService {
         ),
       );
     if (role === 'parent') await this.revokeInvites(tx, familyId, userId);
+    // A child account belongs to this one family and can't log in outside it: removed from the
+    // family, it goes away; cards it created keep created_by NULL (SET NULL)
+    if (childAccount) await this.deleteAccount(tx, userId);
+  }
+
+  // The account's row first, as every transaction that touches its sessions does (lockAccount).
+  // A session refresh in flight holds FOR KEY SHARE on it: this waits until the refresh has
+  // inserted its new token, and the cascade then deletes that token too. The DELETE would lock
+  // the row first by itself; the explicit lock only makes the order visible. What deadlocked
+  // (40P01, a 500) was the old refresh, which locked its token row before the users row
+  private async deleteAccount(tx: Tx, userId: string): Promise<void> {
+    await lockAccount(tx, userId, 'update');
+    await tx.delete(users).where(eq(users.id, userId));
   }
 
   // The family's lock, then the caller's role again: the guard checked it before the lock, and
@@ -118,13 +204,19 @@ export class MembersService {
     }
   }
 
-  private async roleOf(tx: Tx, familyId: string, userId: string): Promise<FamilyRole> {
+  // The member's role, and whether it is a child account (it has a PIN, no email)
+  private async memberOf(
+    tx: Tx,
+    familyId: string,
+    userId: string,
+  ): Promise<{ role: FamilyRole; childAccount: boolean }> {
     const [member] = await tx
-      .select({ role: familyMembers.role })
+      .select({ role: familyMembers.role, pinHash: users.pinHash })
       .from(familyMembers)
+      .innerJoin(users, eq(users.id, familyMembers.userId))
       .where(and(eq(familyMembers.familyId, familyId), eq(familyMembers.userId, userId)));
     if (!member) throw new NotFoundException('Member not found');
-    return member.role;
+    return { role: member.role, childAccount: member.pinHash !== null };
   }
 
   private async requireAnotherParent(tx: Tx, familyId: string, userId: string): Promise<void> {

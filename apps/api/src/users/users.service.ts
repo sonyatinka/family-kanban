@@ -1,10 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import type { PublicUser } from '@family/shared';
 import { DB, type Database } from '../db/db.module';
-import { users, type NewUser, type User } from '../db/schema';
+import { familyMembers, users, type NewUser, type User } from '../db/schema';
 
-// Access to the users table. Knows nothing about passwords or login: that is AuthService's job.
+// Access to the users table. Knows nothing about passwords, PINs or login: that is AuthService's job.
 @Injectable()
 export class UsersService {
   constructor(@Inject(DB) private readonly db: Database) {}
@@ -15,6 +15,16 @@ export class UsersService {
 
   async findById(id: string): Promise<User | undefined> {
     return this.db.query.users.findFirst({ where: eq(users.id, id) });
+  }
+
+  // A child account (it has a PIN) that is a member of this family
+  async findChildAccount(id: string, familyId: string): Promise<User | undefined> {
+    const [row] = await this.db
+      .select({ user: users })
+      .from(users)
+      .innerJoin(familyMembers, eq(familyMembers.userId, users.id))
+      .where(and(eq(users.id, id), eq(familyMembers.familyId, familyId), isNotNull(users.pinHash)));
+    return row?.user;
   }
 
   // If the email is taken, the database rejects the insert (UNIQUE) and the error goes to the caller

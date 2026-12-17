@@ -1,4 +1,6 @@
+import { sql } from 'drizzle-orm';
 import {
+  check,
   customType,
   date,
   index,
@@ -14,17 +16,34 @@ import {
 // The database schema is the source of truth. drizzle-kit generates SQL migrations from it
 // (pnpm db:generate), and Drizzle infers row types for queries.
 
-export const users = pgTable('users', {
-  // UUID rather than auto-increment: the id doesn't reveal how many users there are and can't be guessed
-  id: uuid('id').primaryKey().defaultRandom(),
-  // Stored lowercased (the schema normalizes it); the database enforces uniqueness
-  email: text('email').notNull().unique(),
-  // Only the argon2 hash, never the password itself
-  passwordHash: text('password_hash').notNull(),
-  name: text('name').notNull(),
-  // timestamptz: stored in UTC, no time zone confusion
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
+// Two kinds of accounts share the table. An adult signs up with an email and a password. A child
+// account is created by a parent: no email, no password, a PIN (stage 3). The CHECK keeps every
+// row one or the other, so code can tell them apart by email IS NULL
+export const users = pgTable(
+  'users',
+  {
+    // UUID rather than auto-increment: the id doesn't reveal how many users there are and can't
+    // be guessed
+    id: uuid('id').primaryKey().defaultRandom(),
+    // Stored lowercased (the schema normalizes it); the database enforces uniqueness. NULL for a
+    // child account: UNIQUE lets any number of NULLs through
+    email: text('email').unique(),
+    // Only the argon2 hash, never the password itself
+    passwordHash: text('password_hash'),
+    // A child account's PIN, also only its argon2 hash
+    pinHash: text('pin_hash'),
+    name: text('name').notNull(),
+    // timestamptz: stored in UTC, no time zone confusion
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      'users_adult_or_child',
+      sql`(${t.email} IS NOT NULL AND ${t.passwordHash} IS NOT NULL AND ${t.pinHash} IS NULL)
+        OR (${t.email} IS NULL AND ${t.passwordHash} IS NULL AND ${t.pinHash} IS NOT NULL)`,
+    ),
+  ],
+);
 
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
@@ -122,6 +141,32 @@ export const familyInvites = pgTable(
 );
 
 export type FamilyInvite = typeof familyInvites.$inferSelect;
+
+// Devices a parent has trusted for the family's children to log in with a PIN. The device keeps
+// the token in an httpOnly cookie; as with invites, only its SHA-256 is stored. A device works
+// until a parent revokes it (no expiry: a family tablet stays a family tablet). Revoked rows
+// stay, like used invites, so the list can be audited later
+export const familyDevices = pgTable(
+  'family_devices',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    familyId: uuid('family_id')
+      .notNull()
+      .references(() => families.id, { onDelete: 'cascade' }),
+    // UNIQUE also gives an index: every PIN login looks the device up by its hash
+    tokenHash: text('token_hash').notNull().unique(),
+    // "Kitchen tablet": tells the devices apart in the list
+    name: text('name').notNull(),
+    // The device keeps working if the parent who trusted it is gone: the family still trusts it
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  // For the list of a family's devices
+  (t) => [index('family_devices_family_id_idx').on(t.familyId)],
+);
+
+export type FamilyDevice = typeof familyDevices.$inferSelect;
 
 // A fractional-indexing key ("a0", "a0V", "a1"): the order of columns on a board and of cards
 // in a column. Moving an item gives it a key between its new neighbors, and nobody else is

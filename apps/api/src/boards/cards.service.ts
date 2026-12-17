@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { and, asc, desc, eq, gt, ne, or, sql } from 'drizzle-orm';
 import { generateKeyBetween } from 'fractional-indexing';
@@ -19,6 +20,7 @@ import { Resources, type CardResource, type ColumnResource } from '../access/res
 import { DB, type Database, type Tx } from '../db/db.module';
 import { cards } from '../db/schema';
 import { lockMember } from '../families/membership-locks';
+import { isDeletedUser, USER_NOT_FOUND } from '../users/adult-account';
 import { toCardInfo } from './mappers';
 import {
   CARD_COLUMN_FK,
@@ -69,6 +71,8 @@ export class CardsService {
         }),
       );
     } catch (err) {
+      // A child account removed (and so deleted) while its request was on the way
+      if (isDeletedUser(err)) throw new UnauthorizedException(USER_NOT_FOUND);
       throw notFoundOnForeignKey(err, CARD_COLUMN_FK, 'Column not found');
     }
   }

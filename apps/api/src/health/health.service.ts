@@ -1,24 +1,17 @@
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import Redis from 'ioredis';
+import type Redis from 'ioredis';
 import type { HealthResponse, ServiceStatus } from '@family/shared';
 import { DB, type Database } from '../db/db.module';
+import { REDIS } from '../redis/redis.module';
 
 @Injectable()
-export class HealthService implements OnModuleDestroy {
-  private readonly redis: Redis;
-
-  // Postgres comes through DI from DbModule, which owns the connection pool
+export class HealthService {
+  // Both connections come through DI: DbModule owns the pool, RedisModule the Redis client
   constructor(
     @Inject(DB) private readonly db: Database,
-    config: ConfigService,
-  ) {
-    this.redis = new Redis(config.getOrThrow<string>('REDIS_URL'), {
-      lazyConnect: true,
-      maxRetriesPerRequest: 1,
-    });
-  }
+    @Inject(REDIS) private readonly redis: Redis,
+  ) {}
 
   async check(): Promise<HealthResponse> {
     const [database, redis] = await Promise.all([this.checkPostgres(), this.checkRedis()]);
@@ -45,9 +38,5 @@ export class HealthService implements OnModuleDestroy {
     } catch {
       return 'down';
     }
-  }
-
-  onModuleDestroy() {
-    this.redis.disconnect();
   }
 }

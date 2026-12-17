@@ -1,9 +1,13 @@
-import { Controller, Delete, HttpCode, Param, Patch, Post } from '@nestjs/common';
+import { Controller, Delete, HttpCode, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import {
+  createChildSchema,
   familyMemberInfoSchema,
+  setPinSchema,
   updateMemberRoleSchema,
+  type CreateChildRequest,
   type FamilyMemberInfo,
+  type SetPinRequest,
   type UpdateMemberRoleRequest,
 } from '@family/shared';
 import { Requires, Resource } from '../access/access.decorators';
@@ -35,7 +39,7 @@ export class MembersController {
       400: 'Invalid family or user id, or role',
       403: 'I am not a parent of this family',
       404: 'No such family or member',
-      409: LAST_PARENT,
+      409: `${LAST_PARENT}, or a child account would get another role than child`,
     },
   })
   changeRole(
@@ -54,7 +58,8 @@ export class MembersController {
   @ApiDoc({
     summary: 'Remove a member (parents only)',
     description:
-      "The member is no longer the assignee of the family's cards. Removing myself is leaving.",
+      "The member is no longer the assignee of the family's cards. A child account is deleted. " +
+      'Removing myself is leaving.',
     status: 204,
     errors: {
       400: 'Invalid family or user id',
@@ -71,6 +76,53 @@ export class MembersController {
     return this.members.remove(family, user.id, userId);
   }
 
+  // POST /api/families/:familyId/children → 201, the new child account as a member
+  @Post('children')
+  @Requires('member.manage', 'familyId')
+  @ApiDoc({
+    summary: 'Create a child account (parents only)',
+    description:
+      'No email or password: the child logs in with the PIN on a device the family trusts.',
+    status: 201,
+    returns: familyMemberInfoSchema,
+    errors: {
+      400: 'Invalid family id, name or PIN (4 to 6 digits)',
+      403: 'I am not a parent of this family',
+      404: 'No such family, or I am not a member',
+    },
+  })
+  createChild(
+    @CurrentUser() user: AuthUser,
+    @Resource('family') family: FamilyResource,
+    @ZodBody(createChildSchema) body: CreateChildRequest,
+  ): Promise<FamilyMemberInfo> {
+    return this.members.createChild(family, user.id, body);
+  }
+
+  // PUT /api/families/:familyId/children/:userId/pin → 204
+  @Put('children/:userId/pin')
+  @HttpCode(204)
+  @Requires('member.manage', 'familyId')
+  @ApiDoc({
+    summary: "Set a child account's PIN (parents only)",
+    description: 'Logs the child out everywhere and clears the failed PIN attempts.',
+    status: 204,
+    errors: {
+      400: 'Invalid family or user id, or PIN',
+      403: 'I am not a parent of this family',
+      404: 'No such family or member',
+      409: 'The member is an adult and logs in with a password',
+    },
+  })
+  setPin(
+    @CurrentUser() user: AuthUser,
+    @Resource('family') family: FamilyResource,
+    @Param('userId', uuidParam('Invalid user id')) userId: string,
+    @ZodBody(setPinSchema) body: SetPinRequest,
+  ): Promise<void> {
+    return this.members.setPin(family, user.id, userId, body.pin);
+  }
+
   // POST /api/families/:familyId/leave → 204
   @Post('leave')
   @HttpCode(204)
@@ -84,7 +136,7 @@ export class MembersController {
     errors: {
       400: 'Invalid family id',
       404: 'No such family, or I am not a member',
-      409: LAST_PARENT,
+      409: `${LAST_PARENT}, or I am a child account (a parent removes it)`,
     },
   })
   leave(@CurrentUser() user: AuthUser, @Resource('family') family: FamilyResource): Promise<void> {
