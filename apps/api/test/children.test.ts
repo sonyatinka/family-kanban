@@ -394,6 +394,47 @@ describe('a trusted device', () => {
     expect((await devicePage(device)).status).toBe(404);
   });
 
+  it('stops working when the parent who trusted it stops being one', async () => {
+    const { parent, familyId } = await boardSetup();
+    const child = await createChild(parent.token, familyId);
+    // Three more parents: one is demoted, one is removed, one leaves; each trusted a browser
+    const demoted = await joinFamily(parent.token, familyId, 'parent');
+    const removed = await joinFamily(parent.token, familyId, 'parent');
+    const leaving = await joinFamily(parent.token, familyId, 'parent');
+    const demotedDevice = await trustDevice(demoted.token, familyId);
+    const removedDevice = await trustDevice(removed.token, familyId);
+    const leavingDevice = await trustDevice(leaving.token, familyId);
+    const keptDevice = await trustDevice(parent.token, familyId);
+
+    expectStatus(
+      await call('PATCH', `/families/${familyId}/members/${demoted.id}`, {
+        token: parent.token,
+        body: { role: 'guest' },
+      }),
+      200,
+    );
+    expectStatus(
+      await call('DELETE', `/families/${familyId}/members/${removed.id}`, { token: parent.token }),
+      204,
+    );
+    expectStatus(await call('POST', `/families/${familyId}/leave`, { token: leaving.token }), 204);
+
+    for (const device of [demotedDevice, removedDevice, leavingDevice]) {
+      expect(statusAndMessage(await pinLogin(device, child.userId, '1234'))).toEqual({
+        status: 401,
+        message: NOT_TRUSTED,
+      });
+      expect((await devicePage(device)).status).toBe(404);
+    }
+    // The devices other parents trusted keep working
+    expectStatus(await pinLogin(keptDevice, child.userId, '1234'), 200);
+    const listed = expectStatus(
+      await call<DeviceInfo[]>('GET', `/families/${familyId}/devices`, { token: parent.token }),
+      200,
+    );
+    expect(listed.map((d) => d.createdByName)).toEqual(['Parent']);
+  });
+
   it('gets its cookie only from a parent, with a name', async () => {
     const { parent, familyId } = await boardSetup();
     const reply = await call('POST', `/families/${familyId}/devices`, {

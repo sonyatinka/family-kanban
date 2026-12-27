@@ -21,6 +21,8 @@ interface EditableNameProps {
   // The shared Zod schema of the rename body: the same rules as the API
   schema: z.ZodType<{ name: string }>;
   save: (name: string) => Promise<unknown>;
+  // False: only the name, without the Rename button (the user's role can't rename it)
+  editable?: boolean;
 }
 
 // A name with a Rename button that turns into a small form. Used for boards and columns
@@ -31,6 +33,7 @@ export function EditableName({
   renameLabel,
   schema,
   save,
+  editable = true,
 }: EditableNameProps) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(value);
@@ -87,6 +90,8 @@ export function EditableName({
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') cancel();
   }
+
+  if (!editable) return <div className="name-row">{children}</div>;
 
   if (!editing) {
     return (

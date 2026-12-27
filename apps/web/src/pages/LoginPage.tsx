@@ -1,7 +1,8 @@
 import { loginSchema } from '@family/shared';
 import { Link, useSearch } from '@tanstack/react-router';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { login } from '../api/client';
+import { ChildLogin } from '../components/ChildLogin';
 import { Field } from '../components/Field';
 import { fromApi, fromZod, noErrors } from './formErrors';
 
@@ -13,6 +14,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState(noErrors);
   const [pending, setPending] = useState(false);
+  const emailInput = useRef<HTMLInputElement>(null);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -33,51 +35,60 @@ export function LoginPage() {
   }
 
   return (
-    <form className="card stack" onSubmit={onSubmit} noValidate>
+    <div className="stack">
+      {/* The page's heading comes first, above the children's section (an h2), so a screen
+          reader reads the outline in order */}
       <h1>Log in</h1>
-      {/* Someone who came from an invite link may have no account yet. The hint depends only
+      {/* Only on a browser the family trusts: the children's names and a PIN */}
+      {/* If the children's section goes away while it has the focus (the browser was revoked),
+          the focus goes on to the adult form */}
+      <ChildLogin onGone={() => emailInput.current?.focus()} />
+      <form className="card stack" onSubmit={onSubmit} noValidate>
+        {/* Someone who came from an invite link may have no account yet. The hint depends only
           on the address, not on the email, so it reveals nothing about who is registered */}
-      {fromInvite && (
-        <p>
-          You were invited to a family. New here?{' '}
+        {fromInvite && (
+          <p>
+            You were invited to a family. New here?{' '}
+            <Link to="/register" search={search}>
+              Create an account
+            </Link>{' '}
+            to accept the invite. Already have one? Log in below.
+          </p>
+        )}
+        <Field
+          label="Email"
+          name="email"
+          ref={emailInput}
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          errors={errors.fields.email}
+        />
+        <Field
+          label="Password"
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          errors={errors.fields.password}
+        />
+        {errors.form && (
+          <p className="error" role="alert">
+            {errors.form}
+          </p>
+        )}
+        <button type="submit" disabled={pending}>
+          {pending ? 'Logging in…' : 'Log in'}
+        </button>
+        <p className="muted">
+          No account yet?{' '}
           <Link to="/register" search={search}>
-            Create an account
-          </Link>{' '}
-          to accept the invite. Already have one? Log in below.
+            Sign up
+          </Link>
         </p>
-      )}
-      <Field
-        label="Email"
-        name="email"
-        type="email"
-        autoComplete="email"
-        value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        errors={errors.fields.email}
-      />
-      <Field
-        label="Password"
-        name="password"
-        type="password"
-        autoComplete="current-password"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-        errors={errors.fields.password}
-      />
-      {errors.form && (
-        <p className="error" role="alert">
-          {errors.form}
-        </p>
-      )}
-      <button type="submit" disabled={pending}>
-        {pending ? 'Logging in…' : 'Log in'}
-      </button>
-      <p className="muted">
-        No account yet?{' '}
-        <Link to="/register" search={search}>
-          Sign up
-        </Link>
-      </p>
-    </form>
+      </form>
+    </div>
   );
 }

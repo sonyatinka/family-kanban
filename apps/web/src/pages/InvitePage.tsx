@@ -2,15 +2,17 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 import { invitePreviewQuery, isDeadInvite, useAcceptInvite } from '../api/invites';
+import { useUser } from '../api/useUser';
 import { formatDateTime } from './format';
 import { fromApi } from './formErrors';
-import { roleLabel } from './roles';
+import { isChildAccount, roleLabel } from './roles';
 
 // The page an invite link opens. It is under the protected routes: a guest is sent to the
 // login page first and comes back here afterwards through ?redirect=
 export function InvitePage() {
   const { token } = useParams({ from: '/authed/invite/$token' });
   const navigate = useNavigate();
+  const user = useUser();
   const preview = useQuery(invitePreviewQuery(token));
   const accept = useAcceptInvite(token);
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +64,21 @@ export function InvitePage() {
         <Link to="/families/$familyId" params={{ familyId }}>
           Open the family
         </Link>
+      </section>
+    );
+  }
+
+  // A child account stays in the family that created it (the API answers 409). The link stays
+  // unused for an adult, who logs in with their own account
+  if (isChildAccount(user)) {
+    return (
+      <section className="card stack">
+        <h1>{familyName}</h1>
+        <p>
+          A child account can&apos;t join another family. Ask a parent to open this link with their
+          own account.
+        </p>
+        <Link to="/">← Home</Link>
       </section>
     );
   }

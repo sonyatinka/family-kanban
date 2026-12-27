@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { Client } from 'pg';
 
 // Every test user gets an email at this domain. global-teardown.ts deletes the users with
@@ -240,4 +240,117 @@ export async function boardOrderViaApi(
 ): Promise<Record<string, string[]>> {
   const board = await boardViaApi(request, accessToken, boardId);
   return Object.fromEntries(board.columns.map((c) => [c.name, c.cards.map((card) => card.title)]));
+}
+
+// ---- Roles, members and child login (stage 3, step 5) ----
+
+// The id in a family path such as /families/6f0c…
+export function familyIdOf(familyPath: string): string {
+  return familyPath.split('/').pop()!;
+}
+
+const bearer = (accessToken: string) => ({ Authorization: `Bearer ${accessToken}` });
+
+// A new adult who joins the family through an invite with the given role. The invite is made
+// by the parent (the token is the parent's access token) and the person signs up through the
+// API. The test then logs them in on a page with `logInAs`.
+export async function addMemberViaApi(
+  request: APIRequestContext,
+  parentToken: string,
+  familyId: string,
+  role: 'parent' | 'child' | 'guest',
+  name: string,
+): Promise<TestUser & { id: string; accessToken: string }> {
+  const invite = await request.post(`/api/families/${familyId}/invites`, {
+    headers: bearer(parentToken),
+    data: { role, expiresInDays: 1 },
+  });
+  expect(invite.status()).toBe(201);
+  const { token } = (await invite.json()) as { token: string };
+
+  const user = newUser(name);
+  const registered = await request.post('/api/auth/register', {
+    data: { name: user.name, email: user.email, password: user.password },
+  });
+  expect(registered.status()).toBe(201);
+  const { accessToken, user: me } = (await registered.json()) as {
+    accessToken: string;
+    user: { id: string };
+  };
+
+  const accepted = await request.post(`/api/invites/${token}/accept`, {
+    headers: bearer(accessToken),
+  });
+  expect(accepted.status()).toBe(200);
+  return { ...user, id: me.id, accessToken };
+}
+
+// A child account made by a parent, through the API
+export async function createChildViaApi(
+  request: APIRequestContext,
+  parentToken: string,
+  familyId: string,
+  name: string,
+  pin: string,
+): Promise<{ userId: string }> {
+  const res = await request.post(`/api/families/${familyId}/children`, {
+    headers: bearer(parentToken),
+    data: { name, pin },
+  });
+  expect(res.status()).toBe(201);
+  return (await res.json()) as { userId: string };
+}
+
+// A parent changes a member's role through the API
+export async function changeRoleViaApi(
+  request: APIRequestContext,
+  parentToken: string,
+  familyId: string,
+  userId: string,
+  role: 'parent' | 'child' | 'guest',
+) {
+  const res = await request.patch(`/api/families/${familyId}/members/${userId}`, {
+    headers: bearer(parentToken),
+    data: { role },
+  });
+  expect(res.status()).toBe(200);
+}
+
+// Logs a person in on a page that is on no session yet (a new browser context) and waits for
+// the home page
+export async function logInAs(page: Page, user: TestUser) {
+  await page.goto('/login');
+  await logIn(page, user);
+  await expect(page.getByRole('heading', { name: `Hi, ${user.name}` })).toBeVisible();
+}
+
+// A second person in their own browser context, as in invites.spec.ts. The caller closes
+// the context when done (`page.context().close()`)
+export async function anotherPerson(browser: Browser, baseURL: string | undefined): Promise<Page> {
+  const context = await browser.newContext({ baseURL });
+  return context.newPage();
+}
+
+// The section of a page with this heading
+export function sectionOf(page: Page, heading: string) {
+  return page.locator('section', { has: page.getByRole('heading', { name: heading }) });
+}
+
+// On the members page of a parent: trusts this browser through the form. The API answer sets
+// the httpOnly cookie, so the test waits for it and for the new row in the list.
+export async function trustThisBrowser(page: Page, deviceName: string) {
+  const devices = sectionOf(page, 'Trusted devices');
+  await devices.getByLabel('Device name').fill(deviceName);
+  const [response] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === 'POST' && /\/devices$/.test(r.url())),
+    devices.getByRole('button', { name: 'Trust this browser' }).click(),
+  ]);
+  expect(response.status()).toBe(201);
+  await expect(devices.getByRole('button', { name: `Revoke ${deviceName}` })).toBeVisible();
+}
+
+// Logs out with the top bar button and waits for the login page
+export async function logOut(page: Page) {
+  await page.getByRole('button', { name: 'Log out' }).click();
+  await expect(page).toHaveURL(/\/login/);
 }

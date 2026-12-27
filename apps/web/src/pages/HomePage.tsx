@@ -5,12 +5,14 @@ import { familiesQuery } from '../api/families';
 import { useUser } from '../api/useUser';
 import { CreateFamilyForm } from '../components/CreateFamilyForm';
 import { SystemStatus } from '../components/SystemStatus';
-import { roleLabel } from './roles';
+import { isChildAccount, roleLabel } from './roles';
 
 export function HomePage() {
   const user = useUser();
   const families = useQuery(familiesQuery);
   const [creating, setCreating] = useState(false);
+  // A child account belongs to the family that created it and can't make another (409)
+  const mayCreate = !isChildAccount(user);
 
   return (
     <div className="stack">
@@ -27,7 +29,7 @@ export function HomePage() {
       )}
       {/* Without families the form is the main thing on the page. With families it opens
           from a button: a person can be in several families */}
-      {families.data?.length === 0 && <CreateFamilyForm />}
+      {families.data?.length === 0 && mayCreate && <CreateFamilyForm />}
       {families.data && families.data.length > 0 && (
         <section className="card stack">
           <h2>Your families</h2>
@@ -41,12 +43,14 @@ export function HomePage() {
               </li>
             ))}
           </ul>
-          <button className="link" onClick={() => setCreating((open) => !open)}>
-            {creating ? 'Cancel' : 'Create another family'}
-          </button>
+          {mayCreate && (
+            <button className="link" onClick={() => setCreating((open) => !open)}>
+              {creating ? 'Cancel' : 'Create another family'}
+            </button>
+          )}
         </section>
       )}
-      {creating && families.data && families.data.length > 0 && (
+      {creating && mayCreate && families.data && families.data.length > 0 && (
         <CreateFamilyForm title="Create another family" />
       )}
 

@@ -232,6 +232,26 @@ button.link {
   overflow-wrap: anywhere;
 }
 
+/* A member with its controls; the PIN form opens on a line of its own below */
+.member-row {
+  flex-wrap: wrap;
+}
+.member-row > .pin-form {
+  flex-basis: 100%;
+}
+
+/* The children's names on a trusted device's login page: big buttons, easy to tap */
+.profiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.profiles > button {
+  min-width: 120px;
+  padding: 14px 20px;
+  font-size: 1.1rem;
+}
+
 button.danger {
   color: var(--error);
 }
@@ -328,6 +348,10 @@ button.card-tile:hover {
   font-weight: 400;
   line-height: 1;
   cursor: grab;
+}
+/* In place of the handle on a card the user may not move: the tiles stay in line */
+.drag-handle-space {
+  flex: 0 0 20px;
 }
 .drag-handle::before {
   content: '⠿';

@@ -15,7 +15,7 @@ import type {
   FamilySummary,
 } from '@family/shared';
 import { pgError } from '../common/pg-errors';
-import { DB, type Database } from '../db/db.module';
+import { DB, type Database, type Tx } from '../db/db.module';
 import { families, familyMembers, users } from '../db/schema';
 import { isDeletedUser, requireAdultAccount, USER_NOT_FOUND } from '../users/adult-account';
 
@@ -75,9 +75,18 @@ export class FamiliesService {
     return row?.role ?? null;
   }
 
-  // A family with its members, for members of that family only
+  // A family with its members, for members of that family only. Both queries read one snapshot
+  // (REPEATABLE READ): in READ COMMITTED a role change committed between them would give a
+  // myRole that disagrees with my own row in the list, and the web app hides controls by myRole
   async getForMember(familyId: string, userId: string): Promise<FamilyDetails> {
-    const [membership] = await this.db
+    return this.db.transaction((tx) => this.readFamily(tx, familyId, userId), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    });
+  }
+
+  private async readFamily(tx: Tx, familyId: string, userId: string): Promise<FamilyDetails> {
+    const [membership] = await tx
       .select({
         id: families.id,
         name: families.name,
@@ -92,7 +101,7 @@ export class FamiliesService {
     // that a family with this id exists
     if (!membership) throw new NotFoundException('Family not found');
 
-    const members = await this.db
+    const members = await tx
       .select({
         userId: users.id,
         name: users.name,

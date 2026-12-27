@@ -21,6 +21,7 @@ import {
   boards,
   cards,
   families,
+  familyDevices,
   familyInvites,
   familyMembers,
   refreshTokens,
@@ -114,7 +115,7 @@ export class MembersService {
       if (childAccount && role !== 'child') throw new ConflictException(CHILD_ACCOUNT_ROLE);
       if (current === 'parent' && role !== 'parent') {
         await this.requireAnotherParent(tx, family.familyId, userId);
-        await this.revokeInvites(tx, family.familyId, userId);
+        await this.revokeParentGrants(tx, family.familyId, userId);
       }
       if (current !== role) {
         await tx
@@ -180,7 +181,7 @@ export class MembersService {
           inArray(cards.columnId, this.familyColumns(tx, familyId)),
         ),
       );
-    if (role === 'parent') await this.revokeInvites(tx, familyId, userId);
+    if (role === 'parent') await this.revokeParentGrants(tx, familyId, userId);
     // A child account belongs to this one family and can't log in outside it: removed from the
     // family, it goes away; cards it created keep created_by NULL (SET NULL)
     if (childAccount) await this.deleteAccount(tx, userId);
@@ -234,8 +235,22 @@ export class MembersService {
     if (!other) throw new ConflictException(LAST_PARENT);
   }
 
-  // The person's invites to this family that nobody has used or revoked yet
-  private async revokeInvites(tx: Tx, familyId: string, userId: string): Promise<void> {
+  // What a parent leaves behind that would let them back in: their invites to this family that
+  // nobody has used, and the devices they trusted (often their own phone or laptop, and a parent
+  // knows the children's PINs, having set them). Both are created under the family's lock, so
+  // none can appear between this and the commit. A shared tablet trusted by this parent has to
+  // be trusted again by another one
+  private async revokeParentGrants(tx: Tx, familyId: string, userId: string): Promise<void> {
+    await tx
+      .update(familyDevices)
+      .set({ revokedAt: sql`now()` })
+      .where(
+        and(
+          eq(familyDevices.familyId, familyId),
+          eq(familyDevices.createdBy, userId),
+          isNull(familyDevices.revokedAt),
+        ),
+      );
     await tx
       .update(familyInvites)
       .set({ revokedAt: sql`now()` })

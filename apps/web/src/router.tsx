@@ -5,14 +5,16 @@ import { FamilyPage } from './pages/FamilyPage';
 import { HomePage } from './pages/HomePage';
 import { InvitePage } from './pages/InvitePage';
 import { LoginPage } from './pages/LoginPage';
+import { MembersPage } from './pages/MembersPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { RootLayout } from './pages/RootLayout';
 
 // Routes are declared in code (no file-based generation), so the whole tree is visible here.
 //
 //   root
-//   ├── authed (no path)   only for logged-in users  → /, /families/$familyId, /boards/$boardId,
-//   │                                                   /invite/$token
+//   ├── authed (no path)   only for logged-in users  → /, /families/$familyId,
+//   │                                                   /families/$familyId/members,
+//   │                                                   /boards/$boardId, /invite/$token
 //   └── guest  (no path)   only for guests           → /login, /register
 
 const rootRoute = createRootRoute({ component: RootLayout });
@@ -47,6 +49,14 @@ const familyRoute = createRoute({
   // By default the router keeps the same component when only a param changes, together with
   // its state. Another family must start fresh: otherwise a link just made for family A
   // would still be shown on the page of family B
+  remountDeps: ({ params }) => params,
+});
+
+// The members of a family: roles, child accounts, trusted devices, leaving
+const membersRoute = createRoute({
+  getParentRoute: () => authedRoute,
+  path: '/families/$familyId/members',
+  component: MembersPage,
   remountDeps: ({ params }) => params,
 });
 
@@ -116,7 +126,7 @@ function safeRedirect(target: string | undefined): string {
 }
 
 const routeTree = rootRoute.addChildren([
-  authedRoute.addChildren([homeRoute, familyRoute, boardRoute, inviteRoute]),
+  authedRoute.addChildren([homeRoute, familyRoute, membersRoute, boardRoute, inviteRoute]),
   guestRoute.addChildren([loginRoute, registerRoute]),
 ]);
 

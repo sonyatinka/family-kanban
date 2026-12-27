@@ -1,8 +1,11 @@
 import {
   boardNameSchema,
+  can,
   columnNameSchema,
   createCardSchema,
   type BoardDetails,
+  type CardOwnership,
+  type FamilyRole,
   type CardInfo,
   type ColumnInfo,
 } from '@family/shared';
@@ -58,6 +61,7 @@ import {
 } from '../api/boards';
 import { ApiError } from '../api/client';
 import { familyQuery } from '../api/families';
+import { useUser } from '../api/useUser';
 import { itemAbove, moveTo, placeCard } from '../lib/lists';
 import { BoardFilters } from '../components/BoardFilters';
 import { CardDialog } from '../components/CardDialog';
@@ -97,11 +101,12 @@ export function BoardPage() {
 
   if (board.isPending) return <p className="muted">Loading the board…</p>;
 
-  // Data first, as on the family page: a failed background reload keeps the loaded board
-  if (!board.data) {
-    // 404: no such board, or I am not in its family (the API answers the same).
-    // 400: the id in the URL is not a UUID. For the user both mean "nothing here"
-    const notFound = board.error instanceof ApiError && [400, 404].includes(board.error.status);
+  // 404: no such board, or I am not in its family (the API answers the same).
+  // 400: the id in the URL is not a UUID. For the user both mean "nothing here"
+  const notFound = board.error instanceof ApiError && [400, 404].includes(board.error.status);
+  // Data first, as on the family page: a failed background reload keeps the loaded board. Not
+  // a 404: the board was deleted, or I am no longer in its family
+  if (!board.data || notFound) {
     return (
       <div className="card stack">
         <p className="error">{notFound ? 'Board not found.' : 'Could not load the board.'}</p>
@@ -137,6 +142,19 @@ function Board({ board: cached }: { board: BoardDetails }) {
   const family = useQuery(familyQuery(board.familyId));
   const members = family.data?.members;
   const names = new Map(members?.map((m) => [m.userId, m.name]));
+  // What my role lets me do here (the same table the API checks). Until the family is loaded
+  // the role is unknown, and nothing that may be denied is offered
+  const myId = useUser()?.id;
+  const myRole = family.data?.myRole;
+  const rights = useMemo(() => boardRights(myRole, myId), [myRole, myId]);
+  // The family answered 404: I was removed from it (or it is gone) while the board was cached.
+  // The board would answer 404 too, but a fresh cached board isn't asked again for 30 s: ask
+  // now, and the page shows "Board not found" instead of the board with my old role's
+  // controls. Also with the family in the cache: a failed refetch keeps the old data
+  const familyGone = family.error instanceof ApiError && [400, 404].includes(family.error.status);
+  useEffect(() => {
+    if (familyGone) void queryClient.invalidateQueries({ queryKey: boardQuery(board.id).queryKey });
+  }, [familyGone, queryClient, board.id]);
 
   // Interface state from Redux: this board's filters and the open card
   const filters = useAppSelector((state) => selectFilters(state, board.id));
@@ -406,7 +424,29 @@ function Board({ board: cached }: { board: BoardDetails }) {
 
   return (
     <div className="board stack">
-      <BoardHeader board={board} familyName={family.data?.name} cardCount={total} />
+      <BoardHeader
+        board={board}
+        familyName={family.data?.name}
+        cardCount={total}
+        canManage={rights.manageBoard}
+      />
+      {/* Without the family my role is unknown, and the board offers nothing that may be denied:
+          say why, or a parent would see a read-only board with no reason (after a 404 the board
+          is asked again, see familyGone) */}
+      {!family.data && family.isError && (
+        <div className="error stack-tight" role="alert">
+          <p>Could not load the family, so the board is read-only for now.</p>
+          <button
+            type="button"
+            onClick={() => {
+              void family.refetch();
+              void queryClient.invalidateQueries({ queryKey: boardQuery(board.id).queryKey });
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      )}
       <BoardFilters
         boardId={board.id}
         filters={filters}
@@ -446,11 +486,12 @@ function Board({ board: cached }: { board: BoardDetails }) {
                 filtered={filtered}
                 names={names}
                 columnDragged={here?.kind === 'column'}
+                rights={rights}
                 onDeleted={() => newColumnInput.current?.focus()}
               />
             ))}
           </SortableContext>
-          <AddColumn boardId={board.id} inputRef={newColumnInput} />
+          {rights.manageColumns && <AddColumn boardId={board.id} inputRef={newColumnInput} />}
         </div>
         <DragOverlay>{overlay}</DragOverlay>
       </DndContext>
@@ -461,6 +502,8 @@ function Board({ board: cached }: { board: BoardDetails }) {
           card={open?.card}
           columnName={open?.column.name}
           members={members}
+          canEdit={rights.editCard}
+          roleKnown={myRole !== undefined}
         />
       )}
     </div>
@@ -471,9 +514,11 @@ interface BoardHeaderProps {
   board: BoardDetails;
   familyName?: string;
   cardCount: number;
+  // Rename and delete the board (parents)
+  canManage: boolean;
 }
 
-function BoardHeader({ board, familyName, cardCount }: BoardHeaderProps) {
+function BoardHeader({ board, familyName, cardCount, canManage }: BoardHeaderProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const dispatch = useAppDispatch();
@@ -514,17 +559,20 @@ function BoardHeader({ board, familyName, cardCount }: BoardHeaderProps) {
           renameLabel="Rename board"
           schema={boardNameSchema}
           save={(name) => renameBoard.mutateAsync({ name })}
+          editable={canManage}
         >
           <h1>{board.name}</h1>
         </EditableName>
-        <button
-          type="button"
-          className="link danger small"
-          onClick={() => void onDelete()}
-          disabled={deleteBoard.isPending}
-        >
-          Delete board
-        </button>
+        {canManage && (
+          <button
+            type="button"
+            className="link danger small"
+            onClick={() => void onDelete()}
+            disabled={deleteBoard.isPending}
+          >
+            Delete board
+          </button>
+        )}
       </div>
       {deleteError && (
         <p className="error" role="alert">
@@ -533,6 +581,22 @@ function BoardHeader({ board, familyName, cardCount }: BoardHeaderProps) {
       )}
     </header>
   );
+}
+
+// What a role lets the user do on a board, from the shared permissions table
+interface BoardRights {
+  manageBoard: boolean;
+  manageColumns: boolean;
+  editCard: (card: CardOwnership) => boolean;
+}
+
+function boardRights(role: FamilyRole | undefined, userId: string | undefined): BoardRights {
+  if (!role || !userId) return { manageBoard: false, manageColumns: false, editCard: () => false };
+  return {
+    manageBoard: can(role, 'board.manage', userId),
+    manageColumns: can(role, 'column.manage', userId),
+    editCard: (card) => can(role, 'card.edit', userId, card),
+  };
 }
 
 // The column whose list has the card, or undefined
@@ -562,7 +626,9 @@ function withCardAt(
 // reload may still be on its way when the message shows
 function moveErrorMessage(err: unknown): string {
   if (err instanceof ApiError && err.status === 409) {
-    return 'Someone else changed the board, so it went back. Try again on the updated board.';
+    // The board changed under the move, or (for a child or a guest) the card was given to
+    // someone else meanwhile, and it is no longer theirs to move
+    return 'The board changed meanwhile, so it went back. Try again on the updated board.';
   }
   if (err instanceof ApiError && err.status === 404) {
     return 'That card or column no longer exists.';
@@ -604,6 +670,7 @@ interface ColumnProps {
   names: Map<string, string>;
   // A column is being dragged: cards are not drop targets then
   columnDragged: boolean;
+  rights: BoardRights;
   onDeleted: () => void;
 }
 
@@ -615,6 +682,7 @@ function Column({
   filtered,
   names,
   columnDragged,
+  rights,
   onDeleted,
 }: ColumnProps) {
   const renameColumn = useRenameColumn(boardId);
@@ -624,6 +692,9 @@ function Column({
     id: column.id,
     data: { kind: 'column', name: column.name } satisfies DragData,
     attributes: { roleDescription: 'draggable column' },
+    // Only parents move columns. The column stays a drop target for cards: a card is dropped
+    // into a column, an empty one included
+    disabled: { draggable: !rights.manageColumns, droppable: false },
   });
   // Made again only when dnd-kit's listeners change, not on every render during a drag
   const headListeners = useMemo(() => outsideFields(sortable.listeners), [sortable.listeners]);
@@ -658,34 +729,39 @@ function Column({
     >
       {/* The mouse drags a column by its head; the keyboard only by the handle */}
       <div className="column-head" {...headListeners}>
-        <button
-          ref={sortable.setActivatorNodeRef}
-          type="button"
-          className="drag-handle"
-          {...sortable.attributes}
-          aria-label={`Move column ${column.name}`}
-        />
+        {rights.manageColumns && (
+          <button
+            ref={sortable.setActivatorNodeRef}
+            type="button"
+            className="drag-handle"
+            {...sortable.attributes}
+            aria-label={`Move column ${column.name}`}
+          />
+        )}
         <EditableName
           value={column.name}
           label="Column name"
           renameLabel={`Rename column ${column.name}`}
           schema={columnNameSchema}
           save={(name) => renameColumn.mutateAsync({ columnId: column.id, name })}
+          editable={rights.manageColumns}
         >
           <h2>
             {column.name}{' '}
             <span className="muted small">{columnCountText(cards, count, filtered)}</span>
           </h2>
         </EditableName>
-        <button
-          type="button"
-          className="link danger small"
-          aria-label={`Delete column ${column.name}`}
-          onClick={() => void onDelete()}
-          disabled={deleteColumn.isPending}
-        >
-          Delete
-        </button>
+        {rights.manageColumns && (
+          <button
+            type="button"
+            className="link danger small"
+            aria-label={`Delete column ${column.name}`}
+            onClick={() => void onDelete()}
+            disabled={deleteColumn.isPending}
+          >
+            Delete
+          </button>
+        )}
       </div>
       {deleteError && (
         <p className="error small" role="alert">
@@ -702,6 +778,7 @@ function Column({
               assignee={assigneeName(card, names)}
               column={column}
               columnDragged={columnDragged}
+              editable={rights.editCard(card)}
             />
           ))}
         </ul>
@@ -728,6 +805,9 @@ interface CardTileProps {
   // The column the card is shown in now
   column: ColumnInfo;
   columnDragged: boolean;
+  // May I change it? For a child or a guest someone else's card has no handle and can't be
+  // dragged, and its dialog opens read-only
+  editable: boolean;
 }
 
 // The card whose tile had the focus when React removed it, for its new tile mounted in the
@@ -738,7 +818,7 @@ let focusFollows: { cardId: string; handle: boolean } | null = null;
 // interface state, so the click only dispatches an action to Redux). The mouse drags the card
 // by the whole tile; dnd-kit swallows the click that ends a drag, so a drag doesn't open the
 // card. The keyboard drags it by the handle only: Space and Enter on the tile open the card
-function CardTile({ card, assignee, column, columnDragged }: CardTileProps) {
+function CardTile({ card, assignee, column, columnDragged, editable }: CardTileProps) {
   const dispatch = useAppDispatch();
   const button = useRef<HTMLButtonElement>(null);
   const sortable = useSortable({
@@ -753,7 +833,7 @@ function CardTile({ card, assignee, column, columnDragged }: CardTileProps) {
     // them anyway, but the keyboard's next place (sortableKeyboardCoordinates) is picked among
     // all enabled drop targets: with cards enabled, an arrow key could aim at a card instead of
     // the next column
-    disabled: { draggable: false, droppable: columnDragged },
+    disabled: { draggable: !editable, droppable: columnDragged },
     attributes: { roleDescription: 'draggable card' },
   });
   const store = useAppStore();
@@ -772,8 +852,9 @@ function CardTile({ card, assignee, column, columnDragged }: CardTileProps) {
   // another column, and focusing the old one would scroll the board in the middle of the drag
   useLayoutEffect(() => {
     const el = button.current;
-    const handleEl = handle.current;
     return () => {
+      // Read now, not at mount: the handle comes and goes with my right to move the card
+      const handleEl = handle.current;
       const focused = document.activeElement;
       if (!el || dragging.current || (focused !== el && focused !== handleEl)) return;
       focusFollows = { cardId: card.id, handle: focused === handleEl };
@@ -792,7 +873,17 @@ function CardTile({ card, assignee, column, columnDragged }: CardTileProps) {
   const handleRef = useCallback(
     (el: HTMLButtonElement | null) => {
       setActivatorNodeRef(el);
+      const old = handle.current;
       handle.current = el;
+      // The handle goes away while the tile stays (a parent gave my card to someone else, and
+      // the reload took my right to move it): the tile takes the focus instead of <body>. React
+      // detaches a ref while the element is still in the page, so it still has the focus here.
+      // A whole tile going away has moved the focus to its column already (the cleanup above)
+      if (!el && old && document.activeElement === old && !dragging.current) {
+        queueMicrotask(() => {
+          if (!handle.current) button.current?.focus({ preventScroll: true });
+        });
+      }
     },
     [setActivatorNodeRef],
   );
@@ -800,7 +891,8 @@ function CardTile({ card, assignee, column, columnDragged }: CardTileProps) {
     // The old tile of this card had the focus a moment ago (see above): the same element
     // gets it here, the handle or the tile
     if (focusFollows?.cardId === card.id) {
-      const target = focusFollows.handle ? handle.current : button.current;
+      // The new tile may have no handle (the card is no longer mine to move): then the tile
+      const target = (focusFollows.handle && handle.current) || button.current;
       focusFollows = null;
       target?.focus({ preventScroll: true });
       return;
@@ -823,13 +915,18 @@ function CardTile({ card, assignee, column, columnDragged }: CardTileProps) {
       className={sortable.isDragging ? 'card-row dragging' : 'card-row'}
       {...sortable.listeners}
     >
-      <button
-        ref={handleRef}
-        type="button"
-        className="drag-handle"
-        {...sortable.attributes}
-        aria-label={`Move card ${card.title}`}
-      />
+      {editable ? (
+        <button
+          ref={handleRef}
+          type="button"
+          className="drag-handle"
+          {...sortable.attributes}
+          aria-label={`Move card ${card.title}`}
+        />
+      ) : (
+        // An empty space of the handle's size keeps the tiles in line
+        <span className="drag-handle-space" aria-hidden="true" />
+      )}
       <button
         ref={button}
         type="button"

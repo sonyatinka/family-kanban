@@ -98,12 +98,19 @@ export class RefreshTokensService {
       .where(and(eq(refreshTokens.tokenHash, sha256(token)), isNull(refreshTokens.revokedAt)));
   }
 
-  // Log out on all devices
+  // Log out on all devices. The account's row first, like every transaction that touches its
+  // sessions (lockAccount): a refresh holding FOR KEY SHARE on it has inserted its new token by
+  // the time this gets the lock, and the UPDATE (whose snapshot starts after the lock) revokes
+  // that token too. Without the lock a token inserted a moment after the UPDATE started would
+  // survive the "log out everywhere"
   async revokeAll(userId: string): Promise<void> {
-    await this.db
-      .update(refreshTokens)
-      .set({ revokedAt: sql`now()` })
-      .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+    await this.db.transaction(async (tx) => {
+      await lockAccount(tx, userId, 'update');
+      await tx
+        .update(refreshTokens)
+        .set({ revokedAt: sql`now()` })
+        .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+    });
   }
 
   // The token was in the database but already revoked: it was used a second time. So someone

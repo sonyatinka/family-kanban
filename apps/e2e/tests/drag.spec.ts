@@ -329,7 +329,7 @@ test('D8. a 409 puts the card back and shows an alert; the next drag removes the
   await dragCard(page, 'Alpha', { column: 'In progress' });
 
   await expect(page.getByRole('alert')).toHaveText(
-    'Someone else changed the board, so it went back. Try again on the updated board.',
+    'The board changed meanwhile, so it went back. Try again on the updated board.',
   );
   await expect(cardsIn(page, 'To do')).toHaveText(['Alpha']);
   await expect(cardsIn(page, 'In progress')).toHaveCount(0);
@@ -769,7 +769,7 @@ test('D21. moves waiting behind a failed move are not sent, and are undone', asy
 
   // Charlie's move only made sense after Alpha's: it is not sent, and both cards go back
   await expect(page.getByRole('alert')).toHaveText(
-    'Someone else changed the board, so it went back. Try again on the updated board. ' +
+    'The board changed meanwhile, so it went back. Try again on the updated board. ' +
       'The moves made after it were undone too.',
   );
   await expect(cardsIn(page, 'To do')).toHaveText(['Alpha', 'Charlie']);
@@ -1035,7 +1035,7 @@ test('D32. a failed column move does not undo cards reordered meanwhile', async 
   // The column goes back; the card move is sent and stays
   expect((await cardSaved).status()).toBe(200);
   await expect(page.getByRole('alert')).toHaveText(
-    'Someone else changed the board, so it went back. Try again on the updated board.',
+    'The board changed meanwhile, so it went back. Try again on the updated board.',
   );
   await expect(names).toHaveText([/^To do/, /^In progress/, /^Done/]);
   await expect(cardsIn(page, 'To do')).toHaveText(['Bravo', 'Alpha']);

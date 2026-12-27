@@ -1,9 +1,18 @@
-import { QueryClient } from '@tanstack/react-query';
+import { MutationCache, QueryClient } from '@tanstack/react-query';
 import { ApiError } from './client';
 
 // One cache of server data for the whole app. Components ask for data by key (useQuery),
 // and the client decides whether to use the cached copy or go to the API.
-export const queryClient = new QueryClient({
+export const queryClient: QueryClient = new QueryClient({
+  // A 403 means my role is not what the page thinks: a parent changed it meanwhile. Reload my
+  // families (the list and each family with myRole), so the page hides what I may no longer do
+  mutationCache: new MutationCache({
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 403) {
+        void queryClient.invalidateQueries({ queryKey: ['families'] });
+      }
+    },
+  }),
   defaultOptions: {
     queries: {
       // For 30 seconds cached data counts as fresh and is not refetched on every mount.

@@ -1,6 +1,7 @@
 import type {
   AuthResponse,
   LoginRequest,
+  PinLoginRequest,
   PublicUser,
   RegisterRequest,
   ValidationErrorResponse,
@@ -104,7 +105,7 @@ export function refreshSession(): Promise<AuthResponse | null> {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
 }
 
@@ -136,6 +137,12 @@ export async function api<T>(path: string, { method = 'GET', body }: RequestOpti
 
 export async function login(data: LoginRequest): Promise<void> {
   setSession(await api<AuthResponse>('/auth/login', { method: 'POST', body: data }));
+}
+
+// A child account on a trusted device. The browser sends the device's httpOnly cookie by
+// itself (same origin, path /api/auth); the page never sees it
+export async function pinLogin(data: PinLoginRequest): Promise<void> {
+  setSession(await api<AuthResponse>('/auth/pin-login', { method: 'POST', body: data }));
 }
 
 export async function register(data: RegisterRequest): Promise<void> {

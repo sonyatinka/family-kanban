@@ -3,6 +3,7 @@ import {
   DUE_DATE_MIN,
   updateCardSchema,
   type CardInfo,
+  type CardOwnership,
   type FamilyMemberInfo,
   type UpdateCardRequest,
 } from '@family/shared';
@@ -23,6 +24,15 @@ interface CardDialogProps {
   columnName: string | undefined;
   // The family's members; undefined while they load or if loading failed
   members: FamilyMemberInfo[] | undefined;
+  // May I change this card? If not (a child's or a guest's view of someone else's card), the
+  // dialog only shows it. Asked about the card as the board has it now, not the snapshot: if a
+  // parent reassigns the card meanwhile, the next reload of the board turns the form read-only
+  // instead of letting a save fail with 409. Once the card is gone, about the snapshot: the
+  // dialog keeps its buttons (disabled) next to the "deleted" notice
+  canEdit: (card: CardOwnership) => boolean;
+  // Is my role in the family known? Until it is (or if loading the family failed), canEdit
+  // says no to everything, and the note about whose cards I may change would be wrong
+  roleKnown: boolean;
 }
 
 // The card dialog: edit the title, description, assignee and due date, or delete the card.
@@ -33,7 +43,14 @@ interface CardDialogProps {
 // Every way out (Save, Delete, Cancel, Esc, the backdrop) goes through the native
 // dialog.close(). The browser then returns focus to the card tile that opened the dialog, and
 // the "close" event tells Redux. A close() that comes after the dialog is gone does nothing.
-export function CardDialog({ boardId, card, columnName, members }: CardDialogProps) {
+export function CardDialog({
+  boardId,
+  card,
+  columnName,
+  members,
+  canEdit,
+  roleKnown,
+}: CardDialogProps) {
   const dispatch = useAppDispatch();
   const updateCard = useUpdateCard(boardId);
   const deleteCard = useDeleteCard(boardId);
@@ -55,6 +72,7 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
   // The date field itself: the browser knows it holds a partial date (validity.badInput) even
   // though its value is '', and only the element can tell
   const dueDateInput = useRef<HTMLInputElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const [errors, setErrors] = useState(noErrors);
   // True from pressing "Delete card" until the delete fails: the card vanishing from the
   // board is then our own doing, not "deleted by someone else"
@@ -78,6 +96,19 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
   }, [initial, dispatch]);
 
+  // The dialog turns read-only while open (a parent gave the card to someone else, and the
+  // reload took my right to change it): Save, "Delete card" and "Remove the due date" go away,
+  // and the assignee select becomes a text field. If one of them had the focus, it fell to
+  // <body> behind the modal; "Close" takes it
+  const editableNow = initial !== undefined && canEdit(card ?? initial);
+  const wasEditable = useRef(editableNow);
+  useEffect(() => {
+    if (wasEditable.current && !editableNow && !dialog.current?.contains(document.activeElement)) {
+      closeButton.current?.focus();
+    }
+    wasEditable.current = editableNow;
+  }, [editableNow]);
+
   if (!initial) return null;
 
   const pending = updateCard.isPending || deleteCard.isPending;
@@ -87,6 +118,18 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
   const gone = card === undefined;
   const deletedElsewhere = gone && !deletingHere;
   const shown = card ?? initial;
+  const editable = editableNow;
+  // What the fields show: the form while I may edit; the card itself once I can't. A parent may
+  // reassign the card while I type: the dialog turns read-only, and showing my unsaved text (or
+  // my own pick of assignee) there would pass it off as the card's
+  const view = editable
+    ? { title, description, assigneeId, dueDate }
+    : {
+        title: shown.title,
+        description: shown.description ?? '',
+        assigneeId: shown.assigneeId ?? '',
+        dueDate: shown.dueDate ?? '',
+      };
 
   // Cancel, the backdrop and "nothing changed": no closing while a request runs, so its
   // result (an error especially) is never lost
@@ -134,6 +177,7 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (!editable) return;
     if (busy.current || gone) return;
     // A half-typed date ("11/__/2030") gives the input the value '' too, the same as an empty
     // one. Without this check it would be saved as "no due date" and remove the card's date
@@ -287,10 +331,17 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
           </p>
         )}
 
+        {!editable && !gone && roleKnown && (
+          <p className="muted">
+            You can only change cards you created or that are assigned to you.
+          </p>
+        )}
+
         <Field
           label="Title"
           name="title"
-          value={title}
+          readOnly={!editable}
+          value={view.title}
           onChange={(e) => setTitle(e.target.value)}
           errors={errors.fields.title}
         />
@@ -299,8 +350,9 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
           <span>Description</span>
           <textarea
             name="description"
+            readOnly={!editable}
             rows={5}
-            value={description}
+            value={view.description}
             onChange={(e) => setDescription(e.target.value)}
             {...invalidProps('description')}
           />
@@ -310,20 +362,35 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
         <div className="fields-row">
           <label className="field">
             <span>Assignee</span>
-            <select
-              name="assigneeId"
-              value={assigneeId}
-              onChange={(e) => setAssigneeId(e.target.value)}
-              {...invalidProps('assigneeId')}
-            >
-              <option value="">Nobody</option>
-              {members?.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.name}
-                </option>
-              ))}
-              {!assigneeKnown && <option value={initial.assigneeId!}>Assigned (unknown)</option>}
-            </select>
+            {/* A select has no readOnly, and a disabled one leaves the Tab order: a read-only
+                card shows the assignee's name in a read-only field, like the title */}
+            {editable ? (
+              <select
+                name="assigneeId"
+                value={assigneeId}
+                onChange={(e) => setAssigneeId(e.target.value)}
+                {...invalidProps('assigneeId')}
+              >
+                <option value="">Nobody</option>
+                {members?.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.name}
+                  </option>
+                ))}
+                {!assigneeKnown && <option value={initial.assigneeId!}>Assigned (unknown)</option>}
+              </select>
+            ) : (
+              <input
+                name="assigneeId"
+                readOnly
+                value={
+                  !view.assigneeId
+                    ? 'Nobody'
+                    : (members?.find((m) => m.userId === view.assigneeId)?.name ??
+                      'Assigned (unknown)')
+                }
+              />
+            )}
             {errorText('assigneeId')}
           </label>
 
@@ -335,7 +402,8 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
               ref={dueDateInput}
               type="date"
               name="dueDate"
-              value={dueDate}
+              readOnly={!editable}
+              value={view.dueDate}
               // Limit the browser's date picker to the range the schema accepts. The form has
               // noValidate, so a typed date outside it still gets our message, not the browser's
               min={DUE_DATE_MIN}
@@ -348,7 +416,7 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
         </div>
         {/* Also when the field holds a partial date (its value is '' then): the card had a
             date, or the partial-date error is shown, and that message points to this button */}
-        {(dueDate || initial.dueDate || errors.fields.dueDate) && (
+        {editable && (dueDate || initial.dueDate || errors.fields.dueDate) && (
           <button type="button" className="link small" onClick={removeDueDate}>
             Remove the due date
           </button>
@@ -363,21 +431,33 @@ export function CardDialog({ boardId, card, columnName, members }: CardDialogPro
         )}
 
         <div className="dialog-actions">
-          <button
-            type="button"
-            className="link danger"
-            onClick={() => void onDelete()}
-            disabled={pending || gone}
-          >
-            Delete card
-          </button>
+          {editable ? (
+            <button
+              type="button"
+              className="link danger"
+              onClick={() => void onDelete()}
+              disabled={pending || gone}
+            >
+              Delete card
+            </button>
+          ) : (
+            <span />
+          )}
           <span className="row-actions">
-            <button type="button" className="link" onClick={requestClose} disabled={pending}>
-              Cancel
+            <button
+              ref={closeButton}
+              type="button"
+              className="link"
+              onClick={requestClose}
+              disabled={pending}
+            >
+              {editable ? 'Cancel' : 'Close'}
             </button>
-            <button type="submit" disabled={pending || gone}>
-              {updateCard.isPending ? 'Saving…' : 'Save'}
-            </button>
+            {editable && (
+              <button type="submit" disabled={pending || gone}>
+                {updateCard.isPending ? 'Saving…' : 'Save'}
+              </button>
+            )}
           </span>
         </div>
       </form>

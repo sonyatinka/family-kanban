@@ -6,9 +6,9 @@ import { boardsQuery, useCreateBoard } from '../api/boards';
 import { fromApi, fromZod, noErrors } from '../pages/formErrors';
 import { Field } from './Field';
 
-// The family's boards on the family page, with a form for a new one.
-// Any member may create a board (roles come in stage 3)
-export function FamilyBoards({ familyId }: { familyId: string }) {
+// The family's boards on the family page, with a form for a new one for parents (the API
+// answers 403 to anyone else, so the form is not shown to them)
+export function FamilyBoards({ familyId, canManage }: { familyId: string; canManage: boolean }) {
   const navigate = useNavigate();
   const boards = useQuery(boardsQuery(familyId));
   const createBoard = useCreateBoard(familyId);
@@ -49,24 +49,26 @@ export function FamilyBoards({ familyId }: { familyId: string }) {
         </ul>
       )}
 
-      <form className="stack" onSubmit={onSubmit} noValidate>
-        <Field
-          label="New board"
-          name="boardName"
-          placeholder="Chores, Shopping, Holidays…"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          errors={errors.fields.name}
-        />
-        {errors.form && (
-          <p className="error" role="alert">
-            {errors.form}
-          </p>
-        )}
-        <button type="submit" disabled={createBoard.isPending}>
-          {createBoard.isPending ? 'Creating…' : 'Create board'}
-        </button>
-      </form>
+      {canManage && (
+        <form className="stack" onSubmit={onSubmit} noValidate>
+          <Field
+            label="New board"
+            name="boardName"
+            placeholder="Chores, Shopping, Holidays…"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            errors={errors.fields.name}
+          />
+          {errors.form && (
+            <p className="error" role="alert">
+              {errors.form}
+            </p>
+          )}
+          <button type="submit" disabled={createBoard.isPending}>
+            {createBoard.isPending ? 'Creating…' : 'Create board'}
+          </button>
+        </form>
+      )}
     </section>
   );
 }

@@ -97,13 +97,17 @@ jobs:
       - name: End-to-end tests
         run: pnpm test:e2e
 
-      # Traces of failed tests: download the artifact, then
-      # pnpm --filter @family/e2e exec playwright show-trace <trace.zip>
+      # After a failure: traces of failed browser tests (download the artifact, then
+      # pnpm --filter @family/e2e exec playwright show-trace <trace.zip>) and the log of the API
+      # the integration tests ran (the stack trace of a 500 is there)
       - name: Upload traces
         if: failure()
         # v6+ runs on Node 24 (v5 ran on the deprecated Node 20)
         uses: actions/upload-artifact@v7
         with:
           name: playwright-traces
-          path: apps/e2e/test-results/
+          path: |
+            apps/e2e/test-results/
+            apps/api/test-results/
+          if-no-files-found: ignore
           retention-days: 7
