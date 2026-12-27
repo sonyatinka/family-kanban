@@ -226,3 +226,31 @@ test('85a. a wrong PIN puts the focus back in the field; a child removed meanwhi
   await expect(page.getByRole('button', { name: 'Kiddo' })).toBeHidden();
   await expect(page.getByRole('button', { name: 'Sunny' })).toBeVisible();
 });
+
+test('85b. a browser revoked while a child types the PIN loses the children, and the focus goes to the email field', async ({
+  page,
+  request,
+}) => {
+  const { familyId, token } = await trustedBrowser(page, request);
+  await page.getByRole('button', { name: 'Kiddo' }).click();
+  await expect(page.getByLabel('PIN')).toBeFocused();
+
+  // A parent revokes this browser while the PIN form is open
+  const headers = { Authorization: `Bearer ${token}` };
+  const devices = await request.get(`/api/families/${familyId}/devices`, { headers });
+  const [device] = (await devices.json()) as { id: string }[];
+  const revoked = await request.delete(`/api/families/${familyId}/devices/${device.id}`, {
+    headers,
+  });
+  expect(revoked.status()).toBe(204);
+
+  // The attempt gets 401 and the page asks the API again, which no longer trusts this browser
+  await page.getByLabel('PIN').fill('1234');
+  const askedAgain = page.waitForResponse((r) => r.url().endsWith('/api/auth/device'));
+  await page.getByRole('button', { name: 'Log in as Kiddo' }).click();
+  expect((await askedAgain).status()).toBe(404);
+  await expect(page.getByRole('heading', { name: "Who's logging in?" })).toBeHidden();
+  // The PIN field had the focus and went away with the section: the adult form takes it
+  await expect(page.getByLabel('Email')).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Hi, Kiddo' })).toBeHidden();
+});

@@ -5,6 +5,7 @@ import {
   addMemberViaApi,
   anotherPerson,
   apiLogin,
+  cardIdViaApi,
   createBoard,
   createInviteLink,
   familyIdOf,
@@ -256,6 +257,56 @@ test('77b. a member removed while the board is open gets "Board not found" once 
   await memberPage.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   expect((await boardAgain).status()).toBe(404);
   await expect(memberPage.getByText('Board not found.')).toBeVisible();
+  await memberPage.context().close();
+});
+
+test('77c. a card a parent takes away while its dialog is open turns read-only, shows the card, not my text, and "Close" gets the focus', async ({
+  page,
+  browser,
+  baseURL,
+  request,
+}) => {
+  const { board, memberPage, token } = await boardWithMember(
+    page,
+    browser,
+    baseURL,
+    request,
+    'child',
+  );
+  // The board is fresh for 30 s: the test moves the page's clock instead of waiting
+  await memberPage.clock.install();
+  await memberPage.goto(`/boards/${board.id}`);
+  await expect(memberPage.getByRole('button', { name: 'Move card Assigned card' })).toBeVisible();
+
+  // The child edits the card assigned to them, without saving yet; the focus is on Save
+  await tileButton(memberPage, 'Assigned card').click();
+  const dialog = cardDialog(memberPage);
+  await dialog.getByLabel('Title').fill('My unsaved title');
+  await dialog.getByRole('button', { name: 'Save' }).focus();
+
+  // A parent takes the card away (nobody is assigned now), and the board reloads when the
+  // child comes back to the tab
+  const cardId = await cardIdViaApi(request, token, board.id, 'Assigned card');
+  const res = await request.patch(`/api/cards/${cardId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { assigneeId: null },
+  });
+  expect(res.status()).toBe(200);
+  await memberPage.clock.fastForward(31_000);
+  const reloaded = memberPage.waitForResponse(
+    (r) => r.request().method() === 'GET' && r.url().endsWith(`/api/boards/${board.id}`),
+  );
+  await memberPage.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  expect((await reloaded).status()).toBe(200);
+
+  await expect(dialog.getByText(READ_ONLY_NOTE)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toHaveCount(0);
+  // The card as it is, not the text I typed
+  await expect(dialog.getByLabel('Title')).toHaveValue('Assigned card');
+  await expect(dialog.getByLabel('Title')).not.toBeEditable();
+  await expect(dialog.getByLabel('Assignee')).toHaveValue('Nobody');
+  // Save had the focus and went away: "Close" takes it
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
   await memberPage.context().close();
 });
 

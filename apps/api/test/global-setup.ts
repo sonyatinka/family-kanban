@@ -39,6 +39,8 @@ export default async function setup(project: TestProject) {
   await applyMigrations(databaseUrl, path.join(root, 'drizzle'));
   // Login attempt counters of the previous run live 15 minutes: start without them
   await clearRedis(redisUrl);
+  // environment.test.ts starts APIs with other NODE_ENV values against the same databases
+  project.provide('testApi', { main, env: { DATABASE_URL: databaseUrl, REDIS_URL: redisUrl } });
 
   // The API's output goes to a file: a 500 in a test shows its stack trace there
   const logDir = path.join(root, 'test-results');
@@ -46,10 +48,18 @@ export default async function setup(project: TestProject) {
   const logFile = path.join(logDir, 'api.log');
   const log = createWriteStream(logFile);
 
-  // Variables set here win over the .env file (ConfigModule doesn't overwrite them)
+  // Variables set here win over the .env file (ConfigModule doesn't overwrite them). NODE_ENV
+  // is set too: Vitest fills in "test" only when the shell has none, and a NODE_ENV=development
+  // set on the machine would run the tests against a development API
   const api = spawn(process.execPath, ['--enable-source-maps', main], {
     cwd: root,
-    env: { ...process.env, PORT: String(API_PORT), DATABASE_URL: databaseUrl, REDIS_URL: redisUrl },
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      PORT: String(API_PORT),
+      DATABASE_URL: databaseUrl,
+      REDIS_URL: redisUrl,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   // end: false, because by default pipe() closes the file when its source ends: the stream

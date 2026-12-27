@@ -14,6 +14,7 @@ import type { FamilyResource } from '../access/resources';
 import { CurrentUser, type AuthUser } from '../auth/auth.decorators';
 import { uuidParam } from '../common/uuid-param';
 import { ZodBody } from '../common/zod-body.decorator';
+import { secureCookies } from '../config/environment';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { DEVICE_COOKIE, deviceCookieOptions } from './device-cookie';
 import { DevicesService } from './devices.service';
@@ -28,7 +29,7 @@ export class DevicesController {
     private readonly devices: DevicesService,
     config: ConfigService,
   ) {
-    this.secure = config.get('NODE_ENV') === 'production';
+    this.secure = secureCookies(config);
   }
 
   // POST /api/families/:familyId/devices → 201 and the family_device cookie for this browser

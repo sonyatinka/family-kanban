@@ -17,6 +17,7 @@ import {
   type TrustedDevice,
 } from '@family/shared';
 import { ZodBody } from '../common/zod-body.decorator';
+import { secureCookies } from '../config/environment';
 import { DEVICE_COOKIE, deviceCookieOptions, readDeviceCookie } from '../devices/device-cookie';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { CurrentUser, Public, type AuthUser } from './auth.decorators';
@@ -39,8 +40,8 @@ export class AuthController {
     private readonly auth: AuthService,
     config: ConfigService,
   ) {
-    // HTTPS only. Locally we use HTTP, so this is on in production only
-    this.secure = config.get('NODE_ENV') === 'production';
+    // HTTPS only, everywhere but development (see secureCookies)
+    this.secure = secureCookies(config);
     this.cookieOptions = {
       // Page JavaScript can't see the cookie, so XSS can't steal it
       httpOnly: true,

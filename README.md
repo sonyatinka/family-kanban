@@ -2,7 +2,9 @@
 
 Kanban boards for a family: parents, children and guests share boards for chores, errands and plans. Parents manage the family; kids log in with a PIN on the family's tablet and move their own cards.
 
-A learning project, built step by step in stages, each ending in a working version (the roadmap is in `plan.txt`). The focus is on how things work under the hood: authentication, permissions, concurrency, caching and testing.
+![A family board with the columns To do, In progress and Done; cards show their assignee and due date](.github/images/board.png)
+
+A personal project, built step by step in stages, each ending in a working version (the roadmap is in `plan.txt`). The focus is on how things work under the hood: authentication, permissions, concurrency, caching and testing.
 
 ## What it does
 
@@ -14,16 +16,16 @@ A learning project, built step by step in stages, each ending in a working versi
 
 ## Status
 
-| Stage                    | What                                                                               |       |
-| ------------------------ | ---------------------------------------------------------------------------------- | ----- |
-| 0. Foundation            | Monorepo, Docker Compose, linting, a health check                                  | done  |
-| 1. Users and family      | Sign-up and login, JWT access and refresh tokens, families, invite links, login UI | done  |
-| 2. Boards and tasks      | Boards, columns, cards, Swagger docs, the board screen, drag and drop              | done  |
-| 3. Roles and tests       | Roles and guards, members, child accounts with a PIN, API and end-to-end tests     | most  |
-| 4. Real-time             | Live updates over Socket.IO, concurrent edits                                      | next  |
-| 5. Recurrence, reminders | Recurring tasks, background jobs, notifications                                    | later |
-| 6. Mobile                | PWA, calendar view, shopping lists                                                 | later |
-| 7. Production            | Docker images, deployment, monitoring                                              | later |
+| Stage                    | What                                                                               | Status |
+| ------------------------ | ---------------------------------------------------------------------------------- | ------ |
+| 0. Foundation            | Monorepo, Docker Compose, linting, a health check                                  | done   |
+| 1. Users and family      | Sign-up and login, JWT access and refresh tokens, families, invite links, login UI | done   |
+| 2. Boards and tasks      | Boards, columns, cards, Swagger docs, the board screen, drag and drop              | done   |
+| 3. Roles and tests       | Roles and guards, members, child accounts with a PIN, API and end-to-end tests     | done   |
+| 4. Real-time             | Live updates over Socket.IO, concurrent edits                                      | next   |
+| 5. Recurrence, reminders | Recurring tasks, background jobs, notifications                                    | later  |
+| 6. Mobile                | PWA, calendar view, shopping lists                                                 | later  |
+| 7. Production            | Docker images, deployment, monitoring                                              | later  |
 
 ## Tech stack
 
@@ -101,3 +103,5 @@ family-kanban/
 ├── plan.txt            the roadmap
 └── CLAUDE.md           conventions and design decisions, in detail
 ```
+
+Developed with [Claude Code](https://claude.com/claude-code).

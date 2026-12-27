@@ -10,3 +10,16 @@ export const TEST_DATABASE = 'family_kanban_test';
 // Redis database number for the test API (development uses 0, the default), so keys the tests
 // write (rate limits, from stage 3 step 4) never mix with development ones
 export const TEST_REDIS_DB = 1;
+
+// What global-setup.ts hands to the test files (project.provide → inject): the built API and
+// the variables pointing it at the test databases, for tests that start an API of their own
+export interface TestApi {
+  main: string;
+  env: { DATABASE_URL: string; REDIS_URL: string };
+}
+
+declare module 'vitest' {
+  export interface ProvidedContext {
+    testApi: TestApi;
+  }
+}

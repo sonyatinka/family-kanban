@@ -35,7 +35,8 @@ export interface Reply<T> {
 }
 
 // One request to the API. The body is sent as JSON; the answer is parsed if it has one.
-// fetch in Node keeps no cookies, so a test passes the ones it needs: { cookies: { name: value } }
+// fetch in Node keeps no cookies, so a test passes the ones it needs: { cookies: { name: value } }.
+// base sends it to another API than the shared test one (environment.test.ts)
 export async function call<T = ErrorBody>(
   method: Method,
   path: string,
@@ -43,7 +44,8 @@ export async function call<T = ErrorBody>(
     token,
     body,
     cookies,
-  }: { token?: string; body?: unknown; cookies?: Record<string, string> } = {},
+    base = BASE_URL,
+  }: { token?: string; body?: unknown; cookies?: Record<string, string>; base?: string } = {},
 ): Promise<Reply<T>> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -53,7 +55,7 @@ export async function call<T = ErrorBody>(
       .map(([name, value]) => `${name}=${value}`)
       .join('; ');
   }
-  const res = await fetch(BASE_URL + path, {
+  const res = await fetch(base + path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
