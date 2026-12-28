@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createWriteStream, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -39,8 +40,12 @@ export default async function setup(project: TestProject) {
   await applyMigrations(databaseUrl, path.join(root, 'drizzle'));
   // Login attempt counters of the previous run live 15 minutes: start without them
   await clearRedis(redisUrl);
+  // A secret of its own for the test API, so a test can sign a token the API accepts (one that
+  // expires in a few seconds: realtime.test.ts). Not the one in .env: the tests never learn it
+  const jwtSecret = randomBytes(32).toString('base64url');
+  const apiEnv = { DATABASE_URL: databaseUrl, REDIS_URL: redisUrl, JWT_ACCESS_SECRET: jwtSecret };
   // environment.test.ts starts APIs with other NODE_ENV values against the same databases
-  project.provide('testApi', { main, env: { DATABASE_URL: databaseUrl, REDIS_URL: redisUrl } });
+  project.provide('testApi', { main, env: apiEnv });
 
   // The API's output goes to a file: a 500 in a test shows its stack trace there
   const logDir = path.join(root, 'test-results');
@@ -57,8 +62,7 @@ export default async function setup(project: TestProject) {
       ...process.env,
       NODE_ENV: 'test',
       PORT: String(API_PORT),
-      DATABASE_URL: databaseUrl,
-      REDIS_URL: redisUrl,
+      ...apiEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

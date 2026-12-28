@@ -20,6 +20,7 @@ import { uuidParam } from '../common/uuid-param';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { InvitesService } from './invites.service';
+import { Broadcast } from '../realtime/broadcast';
 
 // Managing a family's invites: parents only
 @ApiTags('invites')
@@ -30,6 +31,7 @@ export class FamilyInvitesController {
   // POST /api/families/:familyId/invites → 201, the invite with its token (shown only once)
   @Post()
   @Requires('invite.manage', 'familyId')
+  @Broadcast(['invites'])
   @ApiDoc({
     summary: 'Create an invite link (parents only)',
     description: 'The token is in this answer only: the database keeps just its hash.',
@@ -70,6 +72,7 @@ export class FamilyInvitesController {
   @Delete(':inviteId')
   @HttpCode(204)
   @Requires('invite.manage', 'familyId')
+  @Broadcast(['invites'])
   @ApiDoc({
     summary: 'Revoke an invite (parents only)',
     status: 204,
@@ -108,6 +111,7 @@ export class InvitesController {
 
   // POST /api/invites/:token/accept → 200, the family the user has joined
   @Post(':token/accept')
+  @Broadcast(['members', 'invites'], 'response')
   @HttpCode(200)
   @ApiDoc({
     summary: 'Join the family with the invite',

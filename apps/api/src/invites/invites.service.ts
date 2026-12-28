@@ -24,6 +24,7 @@ import { DB, type Database } from '../db/db.module';
 import { families, familyInvites, familyMembers, users } from '../db/schema';
 import { FamiliesService } from '../families/families.service';
 import { lockFamily, lockFamilyAs } from '../families/membership-locks';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { isDeletedUser, requireAdultAccount, USER_NOT_FOUND } from '../users/adult-account';
 
 // Every wrong token gets the same answer: unknown, used, revoked and expired invites can't be
@@ -48,6 +49,7 @@ export class InvitesService {
   constructor(
     @Inject(DB) private readonly db: Database,
     private readonly families: FamiliesService,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   // Creating, listing and revoking invites is for parents only: @Requires('invite.manage') in the
@@ -190,6 +192,8 @@ export class InvitesService {
       this.logger.error(`Failed to accept an invite: ${pgError(err).code ?? 'unknown error'}`);
       throw new InternalServerErrorException();
     }
+    // After the commit: the new member's tabs start hearing the family
+    this.realtime.joinFamily(userId, familyId);
     return this.families.getForMember(familyId, userId);
   }
 }

@@ -36,7 +36,8 @@ import { RefreshTokensService } from './refresh-tokens.service';
     // Global guard: checks the access token on every route except @Public() ones
     { provide: APP_GUARD, useClass: JwtAuthGuard },
   ],
-  // A parent setting a new PIN clears the child's failed attempts (MembersService)
-  exports: [LoginLimiter],
+  // A parent setting a new PIN clears the child's failed attempts (MembersService). JwtModule:
+  // the real-time gateway checks a socket's access token with the same settings
+  exports: [LoginLimiter, JwtModule],
 })
 export class AuthModule {}

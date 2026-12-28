@@ -27,6 +27,7 @@ import {
   refreshTokens,
   users,
 } from '../db/schema';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { lockAccount } from '../users/account-lock';
 import { lockFamilyAs } from './membership-locks';
 
@@ -34,6 +35,11 @@ const LAST_PARENT = 'A family needs a parent: make someone else a parent first';
 const CHILD_ACCOUNT_ROLE = 'A child account can only have the child role';
 const CHILD_CANT_LEAVE = "A child account can't leave by itself: ask a parent to remove it";
 const NOT_A_CHILD_ACCOUNT = 'This member logs in with a password, not a PIN';
+
+// What a removal did beyond the membership: a child account is deleted with it
+interface Removal {
+  accountDeleted: boolean;
+}
 
 // Changing roles, removing members and leaving; child accounts. Rules:
 // - a family always has a parent while anyone is in it (409 otherwise);
@@ -50,6 +56,7 @@ export class MembersService {
   constructor(
     @Inject(DB) private readonly db: Database,
     private readonly limiter: LoginLimiter,
+    private readonly realtime: RealtimeGateway,
   ) {}
 
   // A child account: a person without an email who logs in with a PIN on a trusted device. The
@@ -98,7 +105,9 @@ export class MembersService {
       // unknown: 401, nothing else
       await tx.delete(refreshTokens).where(eq(refreshTokens.userId, userId));
     });
-    // After the commit: if the transaction failed, the old PIN's lockout stays
+    // After the commit: if the transaction failed, the old PIN's lockout stays, and the
+    // child's sockets stay connected
+    this.realtime.disconnectUser(userId);
     await this.limiter.reset(pinKey(userId));
   }
 
@@ -131,25 +140,34 @@ export class MembersService {
 
   // A parent removes a member; removing oneself is the same as leaving
   async remove(family: FamilyResource, callerId: string, userId: string): Promise<void> {
-    await this.db.transaction(async (tx) => {
+    const gone = await this.db.transaction(async (tx) => {
       await this.lock(tx, family.familyId, callerId);
-      await this.removeMember(tx, family.familyId, userId);
+      return this.removeMember(tx, family.familyId, userId);
     });
+    this.afterRemoval(family.familyId, userId, gone);
   }
 
   async leave(family: FamilyResource, userId: string): Promise<void> {
-    await this.db.transaction(async (tx) => {
+    const gone = await this.db.transaction(async (tx) => {
       // Anyone may leave, so no role to check, only that the caller is still in the family
       await lockFamilyAs(tx, family.familyId, userId);
       // Leaving would delete the account (see removeMember): that is a parent's decision
       if ((await this.memberOf(tx, family.familyId, userId)).childAccount) {
         throw new ConflictException(CHILD_CANT_LEAVE);
       }
-      await this.removeMember(tx, family.familyId, userId);
+      return this.removeMember(tx, family.familyId, userId);
     });
+    this.afterRemoval(family.familyId, userId, gone);
   }
 
-  private async removeMember(tx: Tx, familyId: string, userId: string): Promise<void> {
+  // After the commit, so the person's screens find the change when they read the family again.
+  // The remaining members hear it from @Broadcast on the route
+  private afterRemoval(familyId: string, userId: string, gone: Removal): void {
+    this.realtime.leaveFamily(userId, familyId);
+    if (gone.accountDeleted) this.realtime.disconnectUser(userId);
+  }
+
+  private async removeMember(tx: Tx, familyId: string, userId: string): Promise<Removal> {
     const { role, childAccount } = await this.memberOf(tx, familyId, userId);
     const others = await tx
       .select({ role: familyMembers.role })
@@ -160,7 +178,7 @@ export class MembersService {
     // members, invites, boards, columns and cards
     if (others.length === 0) {
       await tx.delete(families).where(eq(families.id, familyId));
-      return;
+      return { accountDeleted: false };
     }
     if (role === 'parent' && !others.some((m) => m.role === 'parent')) {
       throw new ConflictException(LAST_PARENT);
@@ -185,6 +203,7 @@ export class MembersService {
     // A child account belongs to this one family and can't log in outside it: removed from the
     // family, it goes away; cards it created keep created_by NULL (SET NULL)
     if (childAccount) await this.deleteAccount(tx, userId);
+    return { accountDeleted: childAccount };
   }
 
   // The account's row first, as every transaction that touches its sessions does (lockAccount).

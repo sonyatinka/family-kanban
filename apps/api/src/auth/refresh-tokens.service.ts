@@ -4,6 +4,7 @@ import { isForeignKeyViolation } from '../common/pg-errors';
 import { randomToken, sha256 } from '../common/tokens';
 import { DB, type Database, type Tx } from '../db/db.module';
 import { refreshTokens, type User } from '../db/schema';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { lockAccount } from '../users/account-lock';
 
 // How long a refresh token lives. Every refresh issues a new one, so an active user is never
@@ -30,7 +31,10 @@ export interface IssuedRefreshToken {
 export class RefreshTokensService {
   private readonly logger = new Logger(RefreshTokensService.name);
 
-  constructor(@Inject(DB) private readonly db: Database) {}
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    private readonly realtime: RealtimeGateway,
+  ) {}
 
   issue(userId: string): Promise<IssuedRefreshToken> {
     return this.insert(this.db, userId);
@@ -111,6 +115,8 @@ export class RefreshTokensService {
         .set({ revokedAt: sql`now()` })
         .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
     });
+    // Its sockets too: they would keep hearing the families until their access tokens expire
+    this.realtime.disconnectUser(userId);
   }
 
   // The token was in the database but already revoked: it was used a second time. So someone

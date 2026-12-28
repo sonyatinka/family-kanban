@@ -16,16 +16,16 @@ A personal project, built step by step in stages, each ending in a working versi
 
 ## Status
 
-| Stage                    | What                                                                               | Status |
-| ------------------------ | ---------------------------------------------------------------------------------- | ------ |
-| 0. Foundation            | Monorepo, Docker Compose, linting, a health check                                  | done   |
-| 1. Users and family      | Sign-up and login, JWT access and refresh tokens, families, invite links, login UI | done   |
-| 2. Boards and tasks      | Boards, columns, cards, Swagger docs, the board screen, drag and drop              | done   |
-| 3. Roles and tests       | Roles and guards, members, child accounts with a PIN, API and end-to-end tests     | done   |
-| 4. Real-time             | Live updates over Socket.IO, concurrent edits                                      | next   |
-| 5. Recurrence, reminders | Recurring tasks, background jobs, notifications                                    | later  |
-| 6. Mobile                | PWA, calendar view, shopping lists                                                 | later  |
-| 7. Production            | Docker images, deployment, monitoring                                              | later  |
+| Stage                    | What                                                                               | Status      |
+| ------------------------ | ---------------------------------------------------------------------------------- | ----------- |
+| 0. Foundation            | Monorepo, Docker Compose, linting, a health check                                  | done        |
+| 1. Users and family      | Sign-up and login, JWT access and refresh tokens, families, invite links, login UI | done        |
+| 2. Boards and tasks      | Boards, columns, cards, Swagger docs, the board screen, drag and drop              | done        |
+| 3. Roles and tests       | Roles and guards, members, child accounts with a PIN, API and end-to-end tests     | done        |
+| 4. Real-time             | Live updates over Socket.IO, concurrent edits                                      | in progress |
+| 5. Recurrence, reminders | Recurring tasks, background jobs, notifications                                    | later       |
+| 6. Mobile                | PWA, calendar view, shopping lists                                                 | later       |
+| 7. Production            | Docker images, deployment, monitoring                                              | later       |
 
 ## Tech stack
 

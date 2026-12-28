@@ -2,6 +2,12 @@
 # A "Send Request" link appears above each request; click it to send the request.
 # The response with status and timing opens on the right. Start `pnpm dev` first.
 # Every endpoint with its body and answers is also described at http://localhost:3000/api/docs
+#
+# Real-time (stage 4): every request below that changes what the members see (not a new PIN or
+# a login) also sends the event "changed" over Socket.IO (path /api/socket.io) to the family's
+# members, for example
+# { "familyId": "…", "what": "board", "boardId": "…" }. REST Client can't open a socket; the
+# web app listens. An optional header X-Socket-Id: <socket id> leaves that socket out
 
 @api = http://localhost:3000/api
 @email = sofia@test.local

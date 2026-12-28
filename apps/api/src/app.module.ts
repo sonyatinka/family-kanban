@@ -8,6 +8,7 @@ import { DevicesModule } from './devices/devices.module';
 import { FamiliesModule } from './families/families.module';
 import { HealthModule } from './health/health.module';
 import { InvitesModule } from './invites/invites.module';
+import { RealtimeModule } from './realtime/realtime.module';
 import { RedisModule } from './redis/redis.module';
 
 @Module({
@@ -20,6 +21,7 @@ import { RedisModule } from './redis/redis.module';
     }),
     DbModule,
     RedisModule,
+    RealtimeModule,
     HealthModule,
     AuthModule,
     FamiliesModule,

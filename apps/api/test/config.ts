@@ -12,10 +12,11 @@ export const TEST_DATABASE = 'family_kanban_test';
 export const TEST_REDIS_DB = 1;
 
 // What global-setup.ts hands to the test files (project.provide → inject): the built API and
-// the variables pointing it at the test databases, for tests that start an API of their own
+// the variables the test API runs with: the test databases, for tests that start an API of
+// their own, and its JWT secret, for tests that sign a token themselves
 export interface TestApi {
   main: string;
-  env: { DATABASE_URL: string; REDIS_URL: string };
+  env: { DATABASE_URL: string; REDIS_URL: string; JWT_ACCESS_SECRET: string };
 }
 
 declare module 'vitest' {

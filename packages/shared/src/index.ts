@@ -8,3 +8,4 @@ export * from './families';
 export * from './health';
 export * from './invites';
 export * from './permissions';
+export * from './realtime';

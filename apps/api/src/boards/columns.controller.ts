@@ -13,6 +13,7 @@ import type { BoardResource, ColumnResource } from '../access/resources';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { ColumnsService } from './columns.service';
+import { Broadcast } from '../realtime/broadcast';
 
 const NOT_PARENT = 'I am not a parent of this family';
 
@@ -25,6 +26,7 @@ export class BoardColumnsController {
   // POST /api/boards/:boardId/columns → 201, the new column at the end of the board
   @Post()
   @Requires('column.manage', 'boardId')
+  @Broadcast(['board'])
   @ApiDoc({
     summary: 'Add a column at the end of the board (parents only)',
     status: 201,
@@ -53,6 +55,7 @@ export class ColumnsController {
   // PATCH /api/columns/:columnId → the renamed column
   @Patch(':columnId')
   @Requires('column.manage', 'columnId')
+  @Broadcast(['board'])
   @ApiDoc({
     summary: 'Rename a column (parents only)',
     status: 200,
@@ -74,6 +77,7 @@ export class ColumnsController {
   @Post(':columnId/move')
   @HttpCode(200)
   @Requires('column.manage', 'columnId')
+  @Broadcast(['board'])
   @ApiDoc({
     summary: 'Move a column after another one, or first (parents only)',
     description: 'The server computes the new position key; the client only says where.',
@@ -97,6 +101,7 @@ export class ColumnsController {
   @Delete(':columnId')
   @HttpCode(204)
   @Requires('column.manage', 'columnId')
+  @Broadcast(['board'])
   @ApiDoc({
     summary: 'Delete an empty column (parents only)',
     status: 204,

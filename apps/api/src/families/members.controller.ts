@@ -17,6 +17,7 @@ import { uuidParam } from '../common/uuid-param';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { MembersService } from './members.service';
+import { Broadcast } from '../realtime/broadcast';
 
 const LAST_PARENT = 'The family would be left without a parent';
 
@@ -29,6 +30,7 @@ export class MembersController {
   // PATCH /api/families/:familyId/members/:userId → the member with the new role
   @Patch('members/:userId')
   @Requires('member.manage', 'familyId')
+  @Broadcast(['members'])
   @ApiDoc({
     summary: "Change a member's role (parents only)",
     description:
@@ -55,6 +57,7 @@ export class MembersController {
   @Delete('members/:userId')
   @HttpCode(204)
   @Requires('member.manage', 'familyId')
+  @Broadcast(['members'])
   @ApiDoc({
     summary: 'Remove a member (parents only)',
     description:
@@ -79,6 +82,7 @@ export class MembersController {
   // POST /api/families/:familyId/children → 201, the new child account as a member
   @Post('children')
   @Requires('member.manage', 'familyId')
+  @Broadcast(['members'])
   @ApiDoc({
     summary: 'Create a child account (parents only)',
     description:
@@ -127,6 +131,7 @@ export class MembersController {
   @Post('leave')
   @HttpCode(204)
   @Requires('family.leave', 'familyId')
+  @Broadcast(['members'])
   @ApiDoc({
     summary: 'Leave the family',
     description:

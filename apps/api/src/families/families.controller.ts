@@ -14,6 +14,7 @@ import { uuidParam } from '../common/uuid-param';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { FamiliesService } from './families.service';
+import { Broadcast } from '../realtime/broadcast';
 
 // Every route needs an access token: there is no @Public() here, the global guard applies.
 // familyId is always explicit in the URL, so the API is ready for several families per person
@@ -24,6 +25,7 @@ export class FamiliesController {
 
   // POST /api/families → 201, the new family; the creator is a parent
   @Post()
+  @Broadcast(['members'], 'response')
   @ApiDoc({
     summary: 'Create a family; I become its parent',
     status: 201,

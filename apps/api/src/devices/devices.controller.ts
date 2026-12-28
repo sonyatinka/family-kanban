@@ -18,6 +18,7 @@ import { secureCookies } from '../config/environment';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { DEVICE_COOKIE, deviceCookieOptions } from './device-cookie';
 import { DevicesService } from './devices.service';
+import { Broadcast } from '../realtime/broadcast';
 
 // A family's trusted devices, where its children log in with a PIN: parents only
 @ApiTags('devices')
@@ -35,6 +36,7 @@ export class DevicesController {
   // POST /api/families/:familyId/devices → 201 and the family_device cookie for this browser
   @Post()
   @Requires('device.manage', 'familyId')
+  @Broadcast(['devices'])
   @ApiDoc({
     summary: 'Trust this browser for PIN logins (parents only)',
     description:
@@ -80,6 +82,7 @@ export class DevicesController {
   @Delete(':deviceId')
   @HttpCode(204)
   @Requires('device.manage', 'familyId')
+  @Broadcast(['devices'])
   @ApiDoc({
     summary: 'Revoke a trusted device (parents only)',
     description: 'Children already logged in on it stay logged in until they log out.',

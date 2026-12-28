@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
-import type {
-  AuthResponse,
-  BoardDetails,
-  CardInfo,
-  CreatedInvite,
-  FamilyDetails,
-  FamilyMemberInfo,
-  FamilyRole,
+import {
+  SOCKET_ID_HEADER,
+  type AuthResponse,
+  type BoardDetails,
+  type CardInfo,
+  type CreatedInvite,
+  type FamilyDetails,
+  type FamilyMemberInfo,
+  type FamilyRole,
 } from '@family/shared';
 import { API_PORT } from './config';
 
-const BASE_URL = `http://localhost:${API_PORT}/api`;
+export const API_ORIGIN = `http://localhost:${API_PORT}`;
+const BASE_URL = `${API_ORIGIN}/api`;
 
 // The test database is created anew for every run, but the domain still marks test users,
 // as in the Playwright tests
@@ -36,7 +38,8 @@ export interface Reply<T> {
 
 // One request to the API. The body is sent as JSON; the answer is parsed if it has one.
 // fetch in Node keeps no cookies, so a test passes the ones it needs: { cookies: { name: value } }.
-// base sends it to another API than the shared test one (environment.test.ts)
+// base sends it to another API than the shared test one (environment.test.ts). socketId names
+// the caller's socket (X-Socket-Id), which then hears nothing about this request's change
 export async function call<T = ErrorBody>(
   method: Method,
   path: string,
@@ -45,11 +48,19 @@ export async function call<T = ErrorBody>(
     body,
     cookies,
     base = BASE_URL,
-  }: { token?: string; body?: unknown; cookies?: Record<string, string>; base?: string } = {},
+    socketId,
+  }: {
+    token?: string;
+    body?: unknown;
+    cookies?: Record<string, string>;
+    base?: string;
+    socketId?: string;
+  } = {},
 ): Promise<Reply<T>> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
+  if (socketId) headers[SOCKET_ID_HEADER] = socketId;
   if (cookies) {
     headers.Cookie = Object.entries(cookies)
       .map(([name, value]) => `${name}=${value}`)

@@ -16,6 +16,7 @@ import { CurrentUser, type AuthUser } from '../auth/auth.decorators';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { CardsService } from './cards.service';
+import { Broadcast } from '../realtime/broadcast';
 
 // A child or a guest may change only cards they created or that are assigned to them
 const NOT_MINE = 'I am a child or a guest, and the card is neither mine nor assigned to me';
@@ -31,6 +32,7 @@ export class ColumnCardsController {
   // POST /api/columns/:columnId/cards → 201, the new card at the end of the column
   @Post()
   @Requires('card.create', 'columnId')
+  @Broadcast(['board'])
   @ApiDoc({
     summary: 'Add a card at the end of the column',
     status: 201,
@@ -59,6 +61,7 @@ export class CardsController {
   // PATCH /api/cards/:cardId → the card; only the sent fields change, null clears a field
   @Patch(':cardId')
   @Requires('card.edit', 'cardId')
+  @Broadcast(['board'])
   @ApiDoc({
     summary: 'Change a card',
     description:
@@ -84,6 +87,7 @@ export class CardsController {
   @Post(':cardId/move')
   @HttpCode(200)
   @Requires('card.edit', 'cardId')
+  @Broadcast(['board'])
   @ApiDoc({
     summary: 'Move a card into a column, after another card or first',
     description: 'The server computes the new position key; the client only says where.',
@@ -108,6 +112,7 @@ export class CardsController {
   @Delete(':cardId')
   @HttpCode(204)
   @Requires('card.edit', 'cardId')
+  @Broadcast(['board'])
   @ApiDoc({
     summary: 'Delete a card',
     status: 204,

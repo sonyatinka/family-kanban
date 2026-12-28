@@ -17,13 +17,17 @@ import type {
 import { pgError } from '../common/pg-errors';
 import { DB, type Database, type Tx } from '../db/db.module';
 import { families, familyMembers, users } from '../db/schema';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { isDeletedUser, requireAdultAccount, USER_NOT_FOUND } from '../users/adult-account';
 
 @Injectable()
 export class FamiliesService {
   private readonly logger = new Logger(FamiliesService.name);
 
-  constructor(@Inject(DB) private readonly db: Database) {}
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    private readonly realtime: RealtimeGateway,
+  ) {}
 
   // The creator of a family becomes a parent in it
   async create(userId: string, data: CreateFamilyRequest): Promise<FamilyDetails> {
@@ -46,6 +50,8 @@ export class FamiliesService {
       this.logger.error(`Failed to create a family: ${pgError(err).code ?? 'unknown error'}`);
       throw new InternalServerErrorException();
     }
+    // After the commit: the creator's tabs start hearing the family
+    this.realtime.joinFamily(userId, familyId);
     return this.getForMember(familyId, userId);
   }
 

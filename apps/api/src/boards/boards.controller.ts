@@ -14,6 +14,7 @@ import type { BoardResource, FamilyResource } from '../access/resources';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { BoardsService } from './boards.service';
+import { Broadcast } from '../realtime/broadcast';
 
 // A family's boards. @Requires checks membership (non-members get 404) and the role
 @ApiTags('boards')
@@ -24,6 +25,7 @@ export class FamilyBoardsController {
   // POST /api/families/:familyId/boards → 201, the new board with its default columns
   @Post()
   @Requires('board.manage', 'familyId')
+  @Broadcast(['boards'])
   @ApiDoc({
     summary: 'Create a board with the columns To do, In progress, Done (parents only)',
     status: 201,
@@ -78,6 +80,7 @@ export class BoardsController {
   // PATCH /api/boards/:boardId → the renamed board
   @Patch(':boardId')
   @Requires('board.manage', 'boardId')
+  @Broadcast(['board', 'boards'])
   @ApiDoc({
     summary: 'Rename a board (parents only)',
     status: 200,
@@ -99,6 +102,7 @@ export class BoardsController {
   @Delete(':boardId')
   @HttpCode(204)
   @Requires('board.manage', 'boardId')
+  @Broadcast(['board', 'boards'])
   @ApiDoc({
     summary: 'Delete a board with all its columns and cards (parents only)',
     status: 204,
