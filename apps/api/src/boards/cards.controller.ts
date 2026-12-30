@@ -1,6 +1,7 @@
 import { Controller, Delete, HttpCode, Patch, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import {
+  cardConflictSchema,
   cardInfoSchema,
   createCardSchema,
   moveCardSchema,
@@ -65,15 +66,16 @@ export class CardsController {
   @ApiDoc({
     summary: 'Change a card',
     description:
-      'Only the sent fields change; null clears assigneeId or dueDate; an empty body changes nothing.',
+      'Send the version of the card the edit was made on. Only the sent fields change; null clears assigneeId or dueDate; a body with only the version changes nothing.',
     status: 200,
     returns: cardInfoSchema,
     errors: {
-      400: 'Invalid card id or fields; the assignee is not in the family (errors.assigneeId)',
+      400: 'Invalid card id or fields, no version; the assignee is not in the family (errors.assigneeId)',
       403: NOT_MINE,
       404: 'No such card, or I am not in its family',
-      409: CHANGED,
+      409: `The card has a newer version: someone changed it meanwhile (CardConflict, with the card as it is now). ${CHANGED}`,
     },
+    errorBodies: { 409: cardConflictSchema },
   })
   update(
     @CurrentUser() user: AuthUser,

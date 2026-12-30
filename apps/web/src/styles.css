@@ -442,6 +442,30 @@ textarea {
 .card-dialog-body {
   padding: 24px;
 }
+/* "Someone changed this card while you were editing it", with their version of the fields */
+.card-conflict {
+  padding: 12px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+}
+.card-conflict h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.card-conflict-fields {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.card-conflict-fields dt {
+  font-weight: 600;
+}
+.card-conflict-fields dd {
+  margin: 0;
+  /* A description keeps its line breaks; a long word doesn't widen the dialog */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;

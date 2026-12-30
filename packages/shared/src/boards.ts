@@ -52,9 +52,19 @@ export const createCardSchema = z.object({
 
 export type CreateCardRequest = z.infer<typeof createCardSchema>;
 
+// The card's version an edit was made on (CardInfo.version). The ceiling is Postgres's integer:
+// a bigger number would fail the query with a 500 instead of a 400
+const cardVersion = z
+  .int({ error: 'Send the version of the card you edited' })
+  .min(1, { error: 'Invalid version' })
+  .max(2147483647, { error: 'Invalid version' })
+  .describe('The version of the card the edit was made on, from CardInfo.version');
+
 // PATCH: only the fields that are sent change; null clears the assignee or the due date.
-// An empty body changes nothing
+// A body with only the version changes nothing. The version is required: the edit is written
+// only if the card still has it, otherwise 409 with the card as it is now (CardConflict)
 export const updateCardSchema = z.object({
+  version: cardVersion,
   title: cardTitle.optional(),
   description: cardDescription.optional(),
   assigneeId: cardAssignee.optional(),
@@ -96,11 +106,30 @@ export const cardInfoSchema = z.object({
   dueDate: z.iso.date().nullable().describe('A calendar day without time, "2026-11-30"'),
   position,
   createdBy: z.uuid().nullable(),
+  version: z
+    .int()
+    .min(1)
+    .describe(
+      'Grows by one with every PATCH that sends a field (even with the value it already has) and when the assignee is cleared because they left the family; not with a move. Send it with PATCH',
+    ),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
 
 export type CardInfo = z.infer<typeof cardInfoSchema>;
+
+// The 409 of PATCH /cards/:cardId when the card has a newer version than the edit was made on:
+// someone changed it meanwhile. The answer carries the card as it is now, so the client can show
+// both and let the person choose without another request. Other 409s have no `card`
+export const CARD_CHANGED = 'Someone changed this card meanwhile';
+
+export const cardConflictSchema = z.object({
+  statusCode: z.literal(409),
+  message: z.literal(CARD_CHANGED),
+  card: cardInfoSchema.describe('The card as it is now'),
+});
+
+export type CardConflict = z.infer<typeof cardConflictSchema>;
 
 // A column without its cards: the answer to creating, renaming and moving a column
 export const columnSummarySchema = z.object({

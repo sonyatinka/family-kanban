@@ -1,13 +1,14 @@
-import type {
-  BoardDetails,
-  BoardNameRequest,
-  BoardSummary,
-  CardInfo,
-  ColumnNameRequest,
-  ColumnSummary,
-  MoveCardRequest,
-  MoveColumnRequest,
-  UpdateCardRequest,
+import {
+  cardConflictSchema,
+  type BoardDetails,
+  type BoardNameRequest,
+  type BoardSummary,
+  type CardInfo,
+  type ColumnNameRequest,
+  type ColumnSummary,
+  type MoveCardRequest,
+  type MoveColumnRequest,
+  type UpdateCardRequest,
 } from '@family/shared';
 import {
   queryOptions,
@@ -18,7 +19,7 @@ import {
 } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import { insertAfter } from '../lib/lists';
-import { api, currentSession } from './client';
+import { api, ApiError, currentSession } from './client';
 
 // Query keys:
 //   ['families', familyId, 'boards']   a family's boards (without columns)
@@ -177,6 +178,14 @@ export function useUpdateCard(boardId: string) {
       api<CardInfo>(`/cards/${enc(cardId)}`, { method: 'PATCH', body: data }),
     ...afterBoardChange(queryClient, boardId),
   });
+}
+
+// The card as it is now, if the error is the 409 of an edit made on an old version; null for
+// any other error (another 409, "The board has changed", has no card)
+export function cardConflict(err: unknown): CardInfo | null {
+  if (!(err instanceof ApiError) || err.status !== 409) return null;
+  const parsed = cardConflictSchema.safeParse(err.body);
+  return parsed.success ? parsed.data.card : null;
 }
 
 export function useDeleteCard(boardId: string) {

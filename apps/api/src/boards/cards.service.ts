@@ -9,7 +9,9 @@ import {
 import { and, asc, desc, eq, gt, ne, or, sql } from 'drizzle-orm';
 import { generateKeyBetween } from 'fractional-indexing';
 import {
+  CARD_CHANGED,
   PERMISSIONS,
+  type CardConflict,
   type CardInfo,
   type CreateCardRequest,
   type MoveCardRequest,
@@ -77,25 +79,40 @@ export class CardsService {
     }
   }
 
-  // Changes only the fields that were sent. An empty body changes nothing
+  // Changes only the fields that were sent, and only if the card still has the version the edit
+  // was made on. A body with only the version changes nothing (and checks nothing)
   async update(target: CardResource, userId: string, data: UpdateCardRequest): Promise<CardInfo> {
-    if (Object.values(data).every((v) => v === undefined)) return toCardInfo(target.card);
+    const { version, ...fields } = data;
+    if (Object.values(fields).every((v) => v === undefined)) return toCardInfo(target.card);
 
-    const updated = await this.db.transaction(async (tx) => {
-      if (data.assigneeId !== undefined) {
-        await this.requireAssignee(tx, target.familyId, data.assigneeId);
+    const result = await this.db.transaction(async (tx) => {
+      if (fields.assigneeId !== undefined) {
+        await this.requireAssignee(tx, target.familyId, fields.assigneeId);
       }
-      // Drizzle leaves out keys whose value is undefined; null sets NULL
+      // One statement checks and writes: a check followed by a separate write would let two
+      // edits made on the same version both pass. The row lock of the UPDATE makes the second
+      // one wait; it then reads the row again (READ COMMITTED), sees the new version and skips it
       const [row] = await tx
         .update(cards)
-        // The database's clock, like created_at (defaultNow()): the API's clock may drift from it
-        .set({ ...data, updatedAt: sql`now()` })
-        .where(this.stillAllowed(target, userId))
+        // Drizzle leaves out keys whose value is undefined; null sets NULL. The database's
+        // clock, like created_at (defaultNow()): the API's clock may drift from it
+        .set({ ...fields, version: sql`${cards.version} + 1`, updatedAt: sql`now()` })
+        .where(and(this.stillAllowed(target, userId), eq(cards.version, version)))
         .returning();
-      return row;
+      if (row) return { updated: row };
+      // Nothing written: deleted, no longer mine (a child or a guest), or a newer version. The
+      // card as it is now tells which, read in the same transaction
+      const [now] = await tx.select().from(cards).where(this.stillAllowed(target, userId));
+      return { current: now };
     });
-    if (!updated) throw this.gone(target);
-    return toCardInfo(updated);
+    if (result.updated) return toCardInfo(result.updated);
+    if (!result.current) throw this.gone(target);
+    const body: CardConflict = {
+      statusCode: 409,
+      message: CARD_CHANGED,
+      card: toCardInfo(result.current),
+    };
+    throw new ConflictException(body);
   }
 
   async remove(target: CardResource, userId: string): Promise<void> {

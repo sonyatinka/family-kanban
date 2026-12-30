@@ -88,8 +88,13 @@ test('C1. clicking a card opens the dialog; Save sends only the changed fields',
     await dialog.getByRole('button', { name: 'Save' }).click();
   });
   // The assignee and the due date were not touched, so they are not in the request: a value
-  // changed by someone else meanwhile must not be overwritten with the old one
-  expect(body).toEqual({ title: 'Wash the red car', description: 'Use the soft sponge' });
+  // changed by someone else meanwhile must not be overwritten with the old one. The version is
+  // the card's (1 for a new card): the edit is written only if the card still has it
+  expect(body).toEqual({
+    version: 1,
+    title: 'Wash the red car',
+    description: 'Use the soft sponge',
+  });
 
   await expect(dialog).toBeHidden();
   await expect(tile(page, 'Wash the red car')).toBeVisible();
@@ -103,7 +108,8 @@ test('C1. clicking a card opens the dialog; Save sends only the changed fields',
     await dialog.getByLabel('Due date').fill('2030-11-30');
     await dialog.getByRole('button', { name: 'Save' }).click();
   });
-  expect(dueBody).toEqual({ dueDate: '2030-11-30' });
+  // The first save made version 2
+  expect(dueBody).toEqual({ version: 2, dueDate: '2030-11-30' });
   await expect(dialog).toBeHidden();
 });
 
@@ -153,7 +159,10 @@ test('C4. a card is assigned to a member and back to nobody', async ({ page }) =
     await dialog.getByLabel('Assignee').selectOption({ label: user.name });
     await dialog.getByRole('button', { name: 'Save' }).click();
   });
-  expect(assignBody).toEqual({ assigneeId: expect.stringMatching(new RegExp(`^${UUID}$`)) });
+  expect(assignBody).toEqual({
+    version: 1,
+    assigneeId: expect.stringMatching(new RegExp(`^${UUID}$`)),
+  });
   await expect(dialog).toBeHidden();
   await expect(tile(page, 'Wash the car')).toContainText(user.name);
 
@@ -164,7 +173,7 @@ test('C4. a card is assigned to a member and back to nobody', async ({ page }) =
     await dialog.getByRole('button', { name: 'Save' }).click();
   });
   // null clears the assignee; it is not sent as an empty string
-  expect(clearBody).toEqual({ assigneeId: null });
+  expect(clearBody).toEqual({ version: 2, assigneeId: null });
   await expect(dialog).toBeHidden();
   await expect(tile(page, 'Wash the car')).toHaveText('Wash the car');
 });
@@ -189,7 +198,7 @@ test('C5. a due date is sent as written in any time zone and can be removed', as
       await dialog.getByLabel('Due date').fill('2030-11-30');
       await dialog.getByRole('button', { name: 'Save' }).click();
     });
-    expect(body).toEqual({ dueDate: '2030-11-30' });
+    expect(body).toEqual({ version: 1, dueDate: '2030-11-30' });
     await expect(dialog).toBeHidden();
     await expect(tile(page, 'Wash the car')).toContainText('Due Sat, 30 Nov 2030');
 
@@ -201,7 +210,7 @@ test('C5. a due date is sent as written in any time zone and can be removed', as
     const clearBody = await patchBody(page, async () => {
       await dialog.getByRole('button', { name: 'Save' }).click();
     });
-    expect(clearBody).toEqual({ dueDate: null });
+    expect(clearBody).toEqual({ version: 2, dueDate: null });
     await expect(dialog).toBeHidden();
     await expect(tile(page, 'Wash the car')).toHaveText('Wash the car');
   } finally {
@@ -544,7 +553,7 @@ test('C13. a card deleted elsewhere keeps its dialog open with a notice and the 
   await expect(columnHeading(page, 'To do', 1)).toBeVisible();
 });
 
-test('C14. saving one field does not undo what someone else changed in another field', async ({
+test('C14. an untouched form shows what someone else changed; saving one field keeps it', async ({
   page,
   request,
 }) => {
@@ -565,7 +574,10 @@ test('C14. saving one field does not undo what someone else changed in another f
   const cardId = await cardIdViaApi(request, accessToken, board.id, 'Trash');
   expect(
     (
-      await request.patch(`/api/cards/${cardId}`, { headers, data: { title: 'Take out trash' } })
+      await request.patch(`/api/cards/${cardId}`, {
+        headers,
+        data: { version: 1, title: 'Take out trash' },
+      })
     ).ok(),
   ).toBe(true);
 
@@ -578,14 +590,15 @@ test('C14. saving one field does not undo what someone else changed in another f
   await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
   await reloaded;
   await expect(tile(page, 'Take out trash')).toBeAttached();
-  // The form keeps what it started with
-  await expect(dialog.getByLabel('Title')).toHaveValue('Trash');
+  // I had changed nothing, so the form shows the new title (and no conflict notice appears)
+  await expect(dialog.getByLabel('Title')).toHaveValue('Take out trash');
+  await expect(dialog.getByRole('heading', { name: /^Someone changed this card/ })).toHaveCount(0);
 
-  // Only the due date is changed, so only the due date is sent: the old title in the form
-  // must not travel along and undo the rename
+  // Only the due date is changed, so only the due date is sent, on the version the form shows:
+  // the title in the form must not travel along
   await dialog.getByLabel('Due date').fill('2030-11-30');
   const body = await patchBody(page, () => dialog.getByRole('button', { name: 'Save' }).click());
-  expect(body).toEqual({ dueDate: '2030-11-30' });
+  expect(body).toEqual({ version: 2, dueDate: '2030-11-30' });
   await expect(dialog).toBeHidden();
   await expect(tile(page, 'Take out trash')).toBeVisible();
 });
@@ -752,7 +765,8 @@ test('C20. a half-typed due date is an error, not a removed due date', async ({ 
     await dialog.getByRole('button', { name: 'Remove the due date' }).click();
     await dialog.getByRole('button', { name: 'Save' }).click();
   });
-  expect(body).toEqual({ dueDate: null });
+  // The first save (the date) made version 2
+  expect(body).toEqual({ version: 2, dueDate: null });
   await expect(dialog).toBeHidden();
   await expect(tile(page, 'Wash the car')).not.toContainText('Due');
 });
@@ -953,7 +967,8 @@ test('C28. a card saved before the due date range existed can still be edited', 
   await openCard(page, 'Old card');
   await dialog.getByLabel('Title').fill('Renamed card');
   const body = await patchBody(page, () => dialog.getByRole('button', { name: 'Save' }).click());
-  expect(body).toEqual({ title: 'Renamed card' });
+  // The old date was written straight into the table, so the card is still at version 1
+  expect(body).toEqual({ version: 1, title: 'Renamed card' });
   await expect(dialog).toBeHidden();
   await expect(tile(page, 'Renamed card')).toBeVisible();
 });

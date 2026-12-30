@@ -1,7 +1,7 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import type { z } from 'zod';
-import { errorResponse, responseSchema, validationErrorResponse } from './openapi-schemas';
+import { errorResponse, ref, responseSchema, validationErrorResponse } from './openapi-schemas';
 
 type ErrorStatus = 400 | 401 | 403 | 404 | 409 | 429 | 503;
 
@@ -15,6 +15,9 @@ interface ApiDocOptions {
   // When the route answers with an error, in words. 401 for a missing or expired access token is
   // added to every protected route by setupSwagger, so list 401 only for public routes
   errors?: Partial<Record<ErrorStatus, string>>;
+  // An error that can also come with a body of its own (a named schema), besides Nest's usual
+  // one: the 409 of a card edit made on an old version carries the card as it is now
+  errorBodies?: Partial<Record<ErrorStatus, z.ZodType>>;
 }
 
 const SUCCESS = { 200: 'OK', 201: 'Created', 204: 'No content' } as const;
@@ -35,14 +38,17 @@ export function ApiDoc(options: ApiDocOptions): MethodDecorator {
       ApiResponse({
         status: Number(status),
         description,
-        // A 400 is either a body validation error (errors by field) or a plain one,
-        // such as an id in the URL that is not a UUID
-        schema:
-          status === '400'
-            ? { oneOf: [validationErrorResponse(), errorResponse()] }
-            : errorResponse(),
+        schema: errorSchema(status, options.errorBodies),
       }),
     );
   }
   return applyDecorators(...decorators);
+}
+
+// A 400 is either a body validation error (errors by field) or a plain one, such as an id in
+// the URL that is not a UUID. Another status is the plain one, or the route's own body too
+function errorSchema(status: string, bodies: ApiDocOptions['errorBodies']) {
+  if (status === '400') return { oneOf: [validationErrorResponse(), errorResponse()] };
+  const own = bodies?.[Number(status) as ErrorStatus];
+  return own ? { oneOf: [ref(own), errorResponse()] } : errorResponse();
 }

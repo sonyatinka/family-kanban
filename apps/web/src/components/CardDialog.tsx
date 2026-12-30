@@ -9,9 +9,9 @@ import {
 } from '@family/shared';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { boardQuery, useDeleteCard, useUpdateCard } from '../api/boards';
+import { boardQuery, cardConflict, useDeleteCard, useUpdateCard } from '../api/boards';
 import { ApiError } from '../api/client';
-import { formatDateTime } from '../pages/format';
+import { formatDateTime, formatDueDate } from '../pages/format';
 import { fromApi, fromZod, noErrors, type FormErrors } from '../pages/formErrors';
 import { cardClosed } from '../store/boardUiSlice';
 import { useAppDispatch } from '../store/store';
@@ -35,6 +35,18 @@ interface CardDialogProps {
   roleKnown: boolean;
 }
 
+// The fields of the form, in the order the dialog shows them
+const FIELDS = ['title', 'description', 'assigneeId', 'dueDate'] as const;
+type CardField = (typeof FIELDS)[number];
+type CardValues = Pick<CardInfo, CardField>;
+
+const FIELD_LABELS: Record<CardField, string> = {
+  title: 'Title',
+  description: 'Description',
+  assigneeId: 'Assignee',
+  dueDate: 'Due date',
+};
+
 // The card dialog: edit the title, description, assignee and due date, or delete the card.
 // Which card is open lives in Redux (boardUi.openCardId); the card itself comes from the
 // board in TanStack Query. The board screen renders this while a card is open, with
@@ -43,6 +55,12 @@ interface CardDialogProps {
 // Every way out (Save, Delete, Cancel, Esc, the backdrop) goes through the native
 // dialog.close(). The browser then returns focus to the card tile that opened the dialog, and
 // the "close" event tells Redux. A close() that comes after the dialog is gone does nothing.
+//
+// Two people editing one card: every edit names the card's version it was made on (`base`),
+// and the API writes it only if the card still has that version. A newer version comes from a
+// reload of the board (live updates usually bring it while the dialog is open) or from the 409
+// of a save. Without my own changes the form just shows it; with them, the dialog shows what
+// the other person changed and lets me choose: save mine, or take theirs.
 export function CardDialog({
   boardId,
   card,
@@ -58,21 +76,31 @@ export function CardDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
 
-  // The card as it was when the dialog opened. Changes are computed against this snapshot,
-  // not against `card`: a background reload brings other people's edits into `card`, and
-  // comparing with it would send fields the user never touched, undoing those edits
-  const [initial] = useState(card);
+  // The version of the card my edits are made on: the card as it was when the dialog opened,
+  // until I take a newer one. Changes are computed against it, not against `card`: a reload
+  // brings other people's edits into `card`, and comparing with it would send fields I never
+  // touched, undoing those edits
+  const [base, setBase] = useState(card);
   const [initialColumn] = useState(columnName);
-  // The form starts from the snapshot too, so a reload doesn't overwrite what is typed.
+  // The form starts from that version too, so a reload doesn't overwrite what is typed.
   // Form controls hold strings; '' means "nobody" and "no due date"
   const [title, setTitle] = useState(card?.title ?? '');
   const [description, setDescription] = useState(card?.description ?? '');
   const [assigneeId, setAssigneeId] = useState(card?.assigneeId ?? '');
   const [dueDate, setDueDate] = useState(card?.dueDate ?? '');
+  // The card as the 409 of my save had it. The board in the cache may not have it yet (the
+  // event about the other change was lost, or the reload after the 409 hasn't come)
+  const [conflictCard, setConflictCard] = useState<CardInfo | null>(null);
   // The date field itself: the browser knows it holds a partial date (validity.badInput) even
   // though its value is '', and only the element can tell
   const dueDateInput = useRef<HTMLInputElement>(null);
+  const titleInput = useRef<HTMLInputElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const conflictHeading = useRef<HTMLHeadingElement>(null);
+  // Move the focus to the conflict notice once it shows: set when my Save met a newer version.
+  // Not when the newer version simply arrives while I type: that would pull the focus away
+  const focusConflict = useRef(false);
   const [errors, setErrors] = useState(noErrors);
   // True from pressing "Delete card" until the delete fails: the card vanishing from the
   // board is then our own doing, not "deleted by someone else"
@@ -87,37 +115,117 @@ export function CardDialog({
   // showModal() puts the dialog in the top layer: the page behind is inert and dimmed, focus
   // moves into the dialog and Esc closes it. It is a method, not an attribute, so an effect
   // calls it. StrictMode runs effects twice; the check skips the second call
+  const opened = base !== undefined;
   useEffect(() => {
-    if (!initial) {
+    if (!opened) {
       // Opened for a card that is not on the board: nothing to show
       dispatch(cardClosed());
       return;
     }
     if (dialog.current && !dialog.current.open) dialog.current.showModal();
-  }, [initial, dispatch]);
+  }, [opened, dispatch]);
 
-  // The dialog turns read-only while open (a parent gave the card to someone else, and the
-  // reload took my right to change it): Save, "Delete card" and "Remove the due date" go away,
-  // and the assignee select becomes a text field. If one of them had the focus, it fell to
-  // <body> behind the modal; "Close" takes it
-  const editableNow = initial !== undefined && canEdit(card ?? initial);
-  const wasEditable = useRef(editableNow);
-  useEffect(() => {
-    if (wasEditable.current && !editableNow && !dialog.current?.contains(document.activeElement)) {
-      closeButton.current?.focus();
+  const editableNow = base !== undefined && canEdit(card ?? base);
+
+  // The form as the API would get it: trimmed, as the schema trims, '' as null
+  const formValues: CardValues = {
+    title: title.trim(),
+    description: description.trim(),
+    assigneeId: assigneeId || null,
+    dueDate: dueDate || null,
+  };
+  // The fields whose form value differs from that card
+  const differFrom = (c: CardValues, values: CardValues) =>
+    FIELDS.filter((key) => values[key] !== c[key]);
+
+  // Puts these fields of a version of the card into the form (all of them by default). The date
+  // field is set directly too: a partial date is not in React's value, so React would leave the
+  // field as it is
+  function showInForm(c: CardValues, keys: readonly CardField[] = FIELDS) {
+    if (keys.includes('title')) setTitle(c.title);
+    if (keys.includes('description')) setDescription(c.description);
+    if (keys.includes('assigneeId')) setAssigneeId(c.assigneeId ?? '');
+    if (keys.includes('dueDate')) {
+      setDueDate(c.dueDate ?? '');
+      if (dueDateInput.current) dueDateInput.current.value = c.dueDate ?? '';
     }
-    wasEditable.current = editableNow;
-  }, [editableNow]);
-
-  if (!initial) return null;
+  }
 
   const pending = updateCard.isPending || deleteCard.isPending;
+  const gone = card === undefined;
+  // A newer version of the card than my edits are made on: from the board, or from a 409
+  const newer =
+    base === undefined
+      ? null
+      : ([card, conflictCard]
+          .filter((c): c is CardInfo => c !== undefined && c !== null && c.version > base.version)
+          .sort((a, b) => b.version - a.version)[0] ?? null);
+  // The fields I changed, and those of them where their version has something else
+  const mine = base === undefined ? [] : differFrom(base, formValues);
+  const mineNotTheirs = newer ? mine.filter((key) => formValues[key] !== newer[key]) : mine;
+  const theirs = newer && base ? differFrom(base, newer) : [];
+  // Ask only when both sides changed something and my changes aren't already theirs. My own
+  // save comes back as a newer version with my values, so it isn't asked about; but text typed
+  // while it runs differs from it, and would look like a conflict with my own save: so never
+  // while a request runs
+  const askWhose =
+    newer !== null &&
+    mineNotTheirs.length > 0 &&
+    theirs.length > 0 &&
+    editableNow &&
+    !gone &&
+    !pending;
+  // A newer version I don't need to be asked about: my changes are all in it (or I made none),
+  // so the form shows it; or it changes no field (someone saved and undid), so the form stays
+  const takeQuietly =
+    newer !== null &&
+    (mineNotTheirs.length === 0 || theirs.length === 0) &&
+    editableNow &&
+    !pending;
+  useEffect(() => {
+    if (!takeQuietly || !newer) return;
+    // Only the fields they changed: the others hold what I typed, which may differ from the card
+    // only in what the API trims (spaces), or be a half-typed date (its value is '', so it would
+    // look like no change). A half-typed date stays too; Save then asks for a full one
+    if (mineNotTheirs.length === 0) {
+      const halfTypedDate = dueDateInput.current?.validity.badInput;
+      showInForm(
+        newer,
+        theirs.filter((key) => !(key === 'dueDate' && halfTypedDate)),
+      );
+    }
+    setBase(newer);
+    setConflictCard(null);
+    // Nothing to choose any more, so the notice won't show for this Save
+    focusConflict.current = false;
+    // Runs again only when the decision or the version changes; the rest is derived from them
+  }, [takeQuietly, newer?.version]);
+
+  useEffect(() => {
+    if (askWhose && focusConflict.current) {
+      focusConflict.current = false;
+      conflictHeading.current?.focus();
+    }
+  }, [askWhose]);
+
+  // A control that had the focus may go away or be disabled: the notice with its buttons (the
+  // card was deleted, a third version came), Save and Cancel during a request, the edit controls
+  // when the dialog turns read-only (a parent gave the card to someone else). The focus then
+  // falls to <body> behind the modal; once that settles, Save takes it, or Close if nothing can
+  // be saved. Only after these changes, so a click on the dialog's text doesn't move the focus
+  useEffect(() => {
+    const d = dialog.current;
+    if (!d?.open || busy.current || d.contains(document.activeElement)) return;
+    (editableNow && !gone ? saveButton : closeButton).current?.focus();
+  }, [pending, askWhose, gone, editableNow]);
+
+  if (!base) return null;
+
   // The card is no longer on the board. Then nothing can be saved or deleted, whoever deleted
   // it: someone else, or this user with a delete whose answer was lost (an error was shown,
   // but the reload after it found the card gone)
-  const gone = card === undefined;
   const deletedElsewhere = gone && !deletingHere;
-  const shown = card ?? initial;
+  const shown = card ?? base;
   const editable = editableNow;
   // What the fields show: the form while I may edit; the card itself once I can't. A parent may
   // reassign the card while I type: the dialog turns read-only, and showing my unsaved text (or
@@ -154,7 +262,7 @@ export function CardDialog({
     const active = document.activeElement;
     // Lost focus is <body>, nothing, or still a (now hidden) button inside the closed dialog
     if (!active || active === document.body || dialog.current?.contains(active)) {
-      const columnId = (card ?? initial!).columnId;
+      const columnId = (card ?? base!).columnId;
       document.querySelector<HTMLElement>(`[data-column-id="${CSS.escape(columnId)}"]`)?.focus();
     }
   }
@@ -179,6 +287,11 @@ export function CardDialog({
     e.preventDefault();
     if (!editable) return;
     if (busy.current || gone) return;
+    // The choice comes first: saving now would only meet the newer version again
+    if (askWhose) {
+      conflictHeading.current?.focus();
+      return;
+    }
     // A half-typed date ("11/__/2030") gives the input the value '' too, the same as an empty
     // one. Without this check it would be saved as "no due date" and remove the card's date
     if (dueDateInput.current?.validity.badInput) {
@@ -187,35 +300,82 @@ export function CardDialog({
         form: null,
       });
     }
-    // Only what the user changed (after trimming, as the schema trims): the PATCH changes just
-    // the sent fields, so fields someone else edited meanwhile keep their new values. And only
-    // the changed fields are validated: a card saved before a rule got stricter (a due date
-    // outside today's range) can still get a new title without the old value blocking it
-    const form = {
-      title: title.trim(),
-      description: description.trim(),
-      assigneeId: assigneeId || null,
-      dueDate: dueDate || null,
-    };
-    const changed: Partial<typeof form> = {};
-    for (const key of ['title', 'description', 'assigneeId', 'dueDate'] as const) {
-      if (form[key] !== initial![key]) Object.assign(changed, { [key]: form[key] });
-    }
-    if (Object.keys(changed).length === 0) return requestClose();
+    // Only what the user changed: the PATCH changes just the sent fields. And only the changed
+    // fields are validated: a card saved before a rule got stricter (a due date outside today's
+    // range) can still get a new title without the old value blocking it
+    if (mine.length === 0) return requestClose();
+    await save(mine, formValues, base!);
+  }
 
-    const parsed = updateCardSchema.safeParse(changed);
+  // Sends these fields of the values, as an edit made on this version of the card. The version
+  // is a parameter, not `base`: after setBase() this render's `base` is still the old one
+  async function save(fields: CardField[], values: CardValues, on: CardInfo) {
+    const changed: Partial<CardValues> = {};
+    for (const key of fields) Object.assign(changed, { [key]: values[key] });
+    const parsed = updateCardSchema.safeParse({ version: on.version, ...changed });
     if (!parsed.success) return setErrors(fromZod(parsed.error));
     const changes: UpdateCardRequest = parsed.data;
 
     setErrors(noErrors);
     busy.current = true;
+    let saved: CardInfo;
     try {
       // Resolves once the reloaded board is in the cache (afterBoardChange)
-      await updateCard.mutateAsync({ cardId: initial!.id, ...changes });
+      saved = await updateCard.mutateAsync({ cardId: on.id, ...changes });
     } catch (err) {
+      const current = cardConflict(err);
+      // A newer version that already has what I sent (someone made the same change first, maybe
+      // with other fields): my edit is in the card, so it counts as saved
+      if (current && fields.every((key) => current[key] === values[key])) {
+        setBase(current);
+        return finish(null);
+      }
+      // A newer version whose fields are all as they were (someone saved and undid): nothing to
+      // choose, so the edit goes again on that version
+      if (current && current.version > on.version && differFrom(on, current).length === 0) {
+        busy.current = false;
+        setBase(current);
+        return save(fields, values, current);
+      }
+      if (current) {
+        // Someone saved first: the notice shows their version, my text stays in the form
+        setConflictCard(current);
+        focusConflict.current = true;
+        return finish(noErrors);
+      }
       return finish(fromApi(err));
     }
+    // My edits are now the card's version. The board in the cache has it already; without this
+    // the dialog would, for a moment before it closes, take it for someone else's
+    setBase(saved);
     finish(null);
+  }
+
+  // "Save mine": the fields I changed overwrite theirs, the fields only they changed keep their
+  // version. Made on their version, so it goes through unless someone saved again meanwhile
+  async function saveMine() {
+    if (!newer || busy.current) return;
+    const values = { ...newer };
+    for (const key of mine) Object.assign(values, { [key]: formValues[key] });
+    const fields = differFrom(newer, values);
+    showInForm(values);
+    setBase(newer);
+    setConflictCard(null);
+    // The button goes away with the notice: Save takes the focus. It is disabled while the
+    // request runs; if the focus falls out meanwhile, the effect above brings it back
+    saveButton.current?.focus();
+    if (fields.length === 0) return requestClose();
+    await save(fields, values, newer);
+  }
+
+  // "Take theirs": the form shows their version and my changes are dropped; nothing is sent
+  function takeTheirs() {
+    if (!newer) return;
+    showInForm(newer);
+    setBase(newer);
+    setConflictCard(null);
+    setErrors(noErrors);
+    titleInput.current?.focus();
   }
 
   // Is the pointer outside the dialog's box, on the backdrop?
@@ -244,7 +404,7 @@ export function CardDialog({
     setDeletingHere(true);
     busy.current = true;
     try {
-      await deleteCard.mutateAsync(initial!.id);
+      await deleteCard.mutateAsync(base!.id);
     } catch (err) {
       // 404: someone has already deleted it, which is what the user wanted
       if (!(err instanceof ApiError && err.status === 404)) {
@@ -264,14 +424,25 @@ export function CardDialog({
     const key = boardQuery(boardId).queryKey;
     await queryClient.refetchQueries({ queryKey: key });
     const board = queryClient.getQueryData(key);
-    const there = board?.columns.some((c) => c.cards.some((x) => x.id === initial!.id));
+    const there = board?.columns.some((c) => c.cards.some((x) => x.id === base!.id));
     if (there) setDeletingHere(false);
+  }
+
+  const memberName = (userId: string) =>
+    members?.find((m) => m.userId === userId)?.name ?? 'Assigned (unknown)';
+  // A field of their version, as the notice shows it
+  function theirValue(key: CardField): string {
+    const value = newer![key];
+    if (key === 'assigneeId') return value ? memberName(value) : 'Nobody';
+    if (key === 'dueDate') return value ? formatDueDate(value) : 'No due date';
+    if (!value) return '(empty)';
+    // The notice shows the start of a long description; the whole text is in the card
+    return value.length > 300 ? value.slice(0, 300) + '…' : value;
   }
 
   // A former member, or the members are not loaded: keep the current assignee selectable,
   // so saving another field doesn't silently clear it
-  const assigneeKnown =
-    !initial.assigneeId || members?.some((m) => m.userId === initial.assigneeId);
+  const assigneeKnown = !base.assigneeId || members?.some((m) => m.userId === base.assigneeId);
 
   // The same wiring as Field.tsx for the controls Field doesn't cover (textarea, select, date):
   // aria-describedby links a control to its error text, so a screen reader reads the error
@@ -337,7 +508,43 @@ export function CardDialog({
           </p>
         )}
 
+        {/* role="alert" like the other notices of the dialog: an alert is announced when it
+            appears, so it comes and goes with its text */}
+        {askWhose && (
+          <section
+            role="alert"
+            className="card-conflict stack-tight"
+            aria-labelledby={`${headingId}-whose`}
+          >
+            <h3 id={`${headingId}-whose`} ref={conflictHeading} tabIndex={-1}>
+              Someone changed this card while you were editing it
+            </h3>
+            <p className="small">Their version:</p>
+            <dl className="card-conflict-fields">
+              {theirs.map((key) => (
+                <div key={key}>
+                  <dt>{FIELD_LABELS[key]}</dt>
+                  <dd>{theirValue(key)}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="muted small">
+              Your changes are still in the form. &ldquo;Save mine&rdquo; saves the fields you
+              changed; the other fields keep their version.
+            </p>
+            <span className="row-actions">
+              <button type="button" onClick={() => void saveMine()}>
+                Save mine
+              </button>
+              <button type="button" className="link" onClick={takeTheirs}>
+                Take theirs
+              </button>
+            </span>
+          </section>
+        )}
+
         <Field
+          ref={titleInput}
           label="Title"
           name="title"
           readOnly={!editable}
@@ -377,18 +584,13 @@ export function CardDialog({
                     {m.name}
                   </option>
                 ))}
-                {!assigneeKnown && <option value={initial.assigneeId!}>Assigned (unknown)</option>}
+                {!assigneeKnown && <option value={base.assigneeId!}>Assigned (unknown)</option>}
               </select>
             ) : (
               <input
                 name="assigneeId"
                 readOnly
-                value={
-                  !view.assigneeId
-                    ? 'Nobody'
-                    : (members?.find((m) => m.userId === view.assigneeId)?.name ??
-                      'Assigned (unknown)')
-                }
+                value={!view.assigneeId ? 'Nobody' : memberName(view.assigneeId)}
               />
             )}
             {errorText('assigneeId')}
@@ -416,7 +618,7 @@ export function CardDialog({
         </div>
         {/* Also when the field holds a partial date (its value is '' then): the card had a
             date, or the partial-date error is shown, and that message points to this button */}
-        {editable && (dueDate || initial.dueDate || errors.fields.dueDate) && (
+        {editable && (dueDate || base.dueDate || errors.fields.dueDate) && (
           <button type="button" className="link small" onClick={removeDueDate}>
             Remove the due date
           </button>
@@ -454,7 +656,7 @@ export function CardDialog({
               {editable ? 'Cancel' : 'Close'}
             </button>
             {editable && (
-              <button type="submit" disabled={pending || gone}>
+              <button ref={saveButton} type="submit" disabled={pending || gone}>
                 {updateCard.isPending ? 'Saving…' : 'Save'}
               </button>
             )}

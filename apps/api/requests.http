@@ -446,13 +446,26 @@ Content-Type: application/json
   "dueDate": "2026-11-30"
 }
 
-### Change only the due date → 200, the other fields stay. null clears assigneeId or dueDate
+### Change only the due date → 200, the other fields stay, version 2. null clears assigneeId or
+### dueDate. "version" is the card's version the edit is made on (a new card has 1)
 PATCH {{api}}/cards/{{card2.response.body.id}}
 Authorization: Bearer {{login.response.body.accessToken}}
 Content-Type: application/json
 
 {
+  "version": {{card2.response.body.version}},
   "dueDate": "2026-12-01"
+}
+
+### The same card edited on its old version → 409 "Someone changed this card meanwhile", with
+### "card": the card as it is now (version 2). Send the edit again with that version to keep it
+PATCH {{api}}/cards/{{card2.response.body.id}}
+Authorization: Bearer {{login.response.body.accessToken}}
+Content-Type: application/json
+
+{
+  "version": {{card2.response.body.version}},
+  "title": "Homework for Monday"
 }
 
 ### Move "Homework" first in "To do" → 200, a key before the first card

@@ -195,9 +195,11 @@ export class MembersService {
     await tx
       .delete(familyMembers)
       .where(and(eq(familyMembers.familyId, familyId), eq(familyMembers.userId, userId)));
+    // A new version too, like any change of the assignee: an open card dialog without edits
+    // then shows "Nobody", and an edit made on the old version is asked about, not written over
     await tx
       .update(cards)
-      .set({ assigneeId: null, updatedAt: sql`now()` })
+      .set({ assigneeId: null, version: sql`${cards.version} + 1`, updatedAt: sql`now()` })
       .where(
         and(
           eq(cards.assigneeId, userId),

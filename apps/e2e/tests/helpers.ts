@@ -245,6 +245,53 @@ export async function cardIdViaApi(
   return card!.id;
 }
 
+// A card as the API returns it (the fields tests read). `version` is what a PATCH must send
+export interface CardViaApi {
+  id: string;
+  columnId: string;
+  title: string;
+  description: string;
+  assigneeId: string | null;
+  dueDate: string | null;
+  version: number;
+}
+
+// One card of a board with all its fields, found by its title through the API
+export async function cardViaApi(
+  request: APIRequestContext,
+  accessToken: string,
+  boardId: string,
+  title: string,
+): Promise<CardViaApi> {
+  const board = await boardViaApi(request, accessToken, boardId);
+  const cards = board.columns.flatMap((c) => c.cards) as CardViaApi[];
+  const card = cards.find((c) => c.title === title);
+  expect(card, `card "${title}"`).toBeDefined();
+  return card!;
+}
+
+// Another person's edit of a card, through the API: no X-Socket-Id, so an open page hears it as a
+// live update. `version` is the version the edit is made on; the answer is the saved card
+export async function patchCardViaApi(
+  request: APIRequestContext,
+  accessToken: string,
+  cardId: string,
+  data: {
+    version: number;
+    title?: string;
+    description?: string;
+    assigneeId?: string | null;
+    dueDate?: string | null;
+  },
+): Promise<CardViaApi> {
+  const res = await request.patch(`/api/cards/${cardId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    data,
+  });
+  expect(res.status()).toBe(200);
+  return (await res.json()) as CardViaApi;
+}
+
 // ---- Drag and drop (stage 2, step 5) ----
 
 // The board as the server keeps it: column names with the card titles in their order. Keyed by

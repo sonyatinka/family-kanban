@@ -66,12 +66,14 @@ function setSession(next: AuthResponse | null) {
   listeners.forEach((l) => l());
 }
 
-// An API error with the status and, for a 400, the errors by field
+// An API error with the status, for a 400 the errors by field, and the whole JSON body (null
+// when there was none), for answers that carry more: a card's 409 carries the card as it is now
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly fieldErrors: ValidationErrorResponse['errors'] = {},
+    readonly body: unknown = null,
   ) {
     super(message);
   }
@@ -87,7 +89,7 @@ async function toApiError(res: Response): Promise<ApiError> {
   const fallback =
     res.status >= 500 ? 'The server is unavailable. Try again later.' : `HTTP ${res.status}`;
   const message = typeof body?.message === 'string' ? body.message : fallback;
-  return new ApiError(res.status, message, body?.errors);
+  return new ApiError(res.status, message, body?.errors, body);
 }
 
 // One shared refresh for all callers. Several requests can get a 401 at the same time, and

@@ -159,11 +159,16 @@ describe('who hears a change', () => {
     const [heard] = await heardDuring(async () => {
       // 400: an empty title
       expectStatus(
-        await call('PATCH', `/cards/${family.cardId}`, { token, body: { title: '' } }),
+        await call('PATCH', `/cards/${family.cardId}`, { token, body: { version: 1, title: '' } }),
         400,
       );
       // 409: a column with a card can't be deleted
       expectStatus(await call('DELETE', `/columns/${family.columnId}`, { token }), 409);
+      // 409: an edit made on another version than the card has
+      expectStatus(
+        await call('PATCH', `/cards/${family.cardId}`, { token, body: { version: 2, title: 'x' } }),
+        409,
+      );
       expectStatus(await call('GET', `/boards/${family.boardId}`, { token }), 200);
     }, parent);
     expect(heard).toEqual([]);
@@ -228,9 +233,11 @@ describe('every route that changes something tells the family', () => {
       201,
       [board()],
     );
-    await step(() => send('PATCH', `/cards/${card.id}`, { title: 'Dust the shelves' }), 200, [
-      board(),
-    ]);
+    await step(
+      () => send('PATCH', `/cards/${card.id}`, { version: 1, title: 'Dust the shelves' }),
+      200,
+      [board()],
+    );
     await step(
       () => send('POST', `/cards/${card.id}/move`, { columnId: column.id, afterCardId: null }),
       200,

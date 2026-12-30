@@ -21,6 +21,7 @@ export function toCardInfo(c: Card): CardInfo {
     dueDate: c.dueDate,
     position: c.position,
     createdBy: c.createdBy,
+    version: c.version,
     createdAt: c.createdAt.toISOString(),
     updatedAt: c.updatedAt.toISOString(),
   };

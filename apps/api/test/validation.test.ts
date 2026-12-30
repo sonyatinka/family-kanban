@@ -81,12 +81,12 @@ describe('request validation', () => {
     for (const dueDate of ['0000-05-05', '0026-12-14', '1999-12-31', '2100-01-01']) {
       const create = await call('POST', cardsUrl, { token, body: { title: 'x', dueDate } });
       expect(fieldErrors(create), `create ${dueDate}`).toEqual(rangeError);
-      const update = await call('PATCH', cardUrl, { token, body: { dueDate } });
+      const update = await call('PATCH', cardUrl, { token, body: { version: 1, dueDate } });
       expect(fieldErrors(update), `update ${dueDate}`).toEqual(rangeError);
     }
 
     // A malformed date gets one message: the range check doesn't run on it
-    const malformed = await call('PATCH', cardUrl, { token, body: { dueDate: 'abc' } });
+    const malformed = await call('PATCH', cardUrl, { token, body: { version: 1, dueDate: 'abc' } });
     expect(fieldErrors(malformed)).toEqual({
       status: 400,
       errors: { dueDate: ['Enter a date as YYYY-MM-DD'] },
@@ -98,7 +98,10 @@ describe('request validation', () => {
       body: { title: 'x', dueDate: '2000-01-01' },
     });
     expectStatus(first, 201);
-    expectStatus(await call('PATCH', cardUrl, { token, body: { dueDate: '2099-12-31' } }), 200);
+    expectStatus(
+      await call('PATCH', cardUrl, { token, body: { version: 1, dueDate: '2099-12-31' } }),
+      200,
+    );
   });
 
   it('answers a control character in text with a 400, not a 500', async () => {

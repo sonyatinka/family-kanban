@@ -295,7 +295,8 @@ test('77c. a card a parent takes away while its dialog is open turns read-only, 
   const cardId = await cardIdViaApi(request, token, board.id, 'Assigned card');
   const res = await request.patch(`/api/cards/${cardId}`, {
     headers: { Authorization: `Bearer ${token}` },
-    data: { assigneeId: null },
+    // The card was created with its assignee and not changed since: version 1
+    data: { version: 1, assigneeId: null },
   });
   expect(res.status()).toBe(200);
 

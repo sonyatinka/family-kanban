@@ -4,6 +4,7 @@ import {
   customType,
   date,
   index,
+  integer,
   pgEnum,
   pgTable,
   primaryKey,
@@ -236,6 +237,11 @@ export const cards = pgTable(
     dueDate: date('due_date', { mode: 'string' }),
     position: positionKey('position').notNull(),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    // Grows by one with every write of the content: a PATCH that sends a field (even with the
+    // value it already has), the assignee cleared when they leave. Not with a move. An edit
+    // names the version it was made on, and the write happens only if the card still has it:
+    // two people editing one card can't overwrite each other unawares
+    version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

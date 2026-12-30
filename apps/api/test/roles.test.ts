@@ -100,10 +100,11 @@ function parentRoutes(family: Family): [Method, string, unknown, string][] {
   ];
 }
 
-// The three card routes, each with a body that would pass validation
+// The three card routes, each with a body that would pass validation. The PATCH is made on
+// version 1: every caller passes a card nobody has edited yet (a move keeps the version)
 function cardRoutes(cardId: string, columnId: string): [Method, string, unknown][] {
   return [
-    ['PATCH', `/cards/${cardId}`, { title: 'Changed' }],
+    ['PATCH', `/cards/${cardId}`, { version: 1, title: 'Changed' }],
     ['POST', `/cards/${cardId}/move`, { columnId, afterCardId: null }],
     ['DELETE', `/cards/${cardId}`, undefined],
   ];
@@ -232,7 +233,7 @@ describe('a child and a guest', () => {
       expectStatus(
         await call('PATCH', `/cards/${card.id}`, {
           token: child.token,
-          body: { assigneeId: family.parent.id },
+          body: { version: 1, assigneeId: family.parent.id },
         }),
         200,
       );
@@ -241,13 +242,13 @@ describe('a child and a guest', () => {
     // The assigned card is now the parent's alone; the one the child created stays the child's
     const lost = await call('PATCH', `/cards/${assigned.id}`, {
       token: child.token,
-      body: { title: 'Mine again' },
+      body: { version: 2, title: 'Mine again' },
     });
     expect(statusAndMessage(lost)).toEqual({ status: 403, message: NOT_MINE });
     expectStatus(
       await call('PATCH', `/cards/${created.id}`, {
         token: child.token,
-        body: { title: 'Still mine' },
+        body: { version: 2, title: 'Still mine' },
       }),
       200,
     );

@@ -50,6 +50,13 @@
       "when": 1797421166143,
       "tag": "0006_child_accounts_and_devices",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798621476502,
+      "tag": "0007_card_version",
+      "breakpoints": true
     }
   ]
 }

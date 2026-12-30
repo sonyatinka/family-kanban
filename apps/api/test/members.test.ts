@@ -169,6 +169,8 @@ describe('a parent', () => {
     const after = await card(family.parent.token, family, assigned.id);
     expect(after.assigneeId).toBeNull();
     expect(after.updatedAt > assigned.updatedAt).toBe(true);
+    // A new version, like any change of the assignee
+    expect(after.version).toBe(assigned.version + 1);
     expect((await card(family.parent.token, family, created.id)).createdBy).toBe(child.id);
     // Only this family's cards: the other family is untouched
     expect((await card(other.parent.token, other, otherFamilysCard.id)).assigneeId).toBe(child.id);
@@ -176,7 +178,7 @@ describe('a parent', () => {
     // Assigning the card to them again is refused: they are not a member any more
     const reassign = await call('PATCH', `/cards/${assigned.id}`, {
       token: family.parent.token,
-      body: { assigneeId: child.id },
+      body: { version: after.version, assigneeId: child.id },
     });
     expect(fieldErrors(reassign)).toEqual({
       status: 400,
@@ -295,14 +297,18 @@ describe('at the same time', () => {
           ...cards.map((c) =>
             call('PATCH', `/cards/${c.id}`, {
               token: family.parent.token,
-              body: { assigneeId: child.id },
+              body: { version: c.version, assigneeId: child.id },
             }),
           ),
         ]);
         const after = await Promise.all(cards.map((c) => card(family.parent.token, family, c.id)));
         return {
           removed: removed.status,
-          assigned: assigned.map((r) => r.status),
+          // A 400 only counts as the refusal of a non-member: any other one (a body the route no
+          // longer accepts) would make every round pass without testing the race
+          assigned: assigned.map((r) =>
+            r.status === 400 ? JSON.stringify((r.body as { errors?: unknown }).errors) : r.status,
+          ),
           assignees: after.map((c) => c.assigneeId),
         };
       }),
@@ -311,7 +317,11 @@ describe('at the same time', () => {
       expect(removed).toBe(204);
       // Each assignment came either before the removal (then the removal cleared it) or after
       // it (then it was refused): no card is left with someone outside the family
-      for (const status of assigned) expect([200, 400]).toContain(status);
+      for (const outcome of assigned) {
+        expect([200, JSON.stringify({ assigneeId: ['Choose a member of this family'] })]).toContain(
+          outcome,
+        );
+      }
       expect(assignees).toEqual([null, null, null]);
     }
   });

@@ -60,7 +60,7 @@ function routes(ids: {
     ['POST', `/columns/${columnId}/move`, { afterColumnId: null }, 'Column not found'],
     ['DELETE', `/columns/${columnId}`, undefined, 'Column not found'],
     ['POST', `/columns/${columnId}/cards`, { title: 'X' }, 'Column not found'],
-    ['PATCH', `/cards/${cardId}`, { title: 'X' }, 'Card not found'],
+    ['PATCH', `/cards/${cardId}`, { version: 1, title: 'X' }, 'Card not found'],
     ['POST', `/cards/${cardId}/move`, { columnId, afterCardId: null }, 'Card not found'],
     ['DELETE', `/cards/${cardId}`, undefined, 'Card not found'],
   ];
@@ -135,7 +135,7 @@ describe('a user outside the family', () => {
 
     const assign = await call('PATCH', `/cards/${family.cardId}`, {
       token,
-      body: { assigneeId: other.parent.id },
+      body: { version: 1, assigneeId: other.parent.id },
     });
     expect(fieldErrors(assign)).toEqual({
       status: 400,
