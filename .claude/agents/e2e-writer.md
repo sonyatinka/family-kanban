@@ -20,7 +20,7 @@ You write Playwright end-to-end tests for the family-kanban web app (`D:\kanban\
 
 ## Before writing
 
-- Follow the section "End-to-end tests (Playwright)" of `CLAUDE.md` and the web conventions for the screens involved. `CLAUDE.md` is already in your context (read the file only if it isn't).
+- Read `apps/e2e/CLAUDE.md` and `apps/web/CLAUDE.md` first and follow them (the root `CLAUDE.md` is already in your context; the app files load only when you read files in their folders, so read them explicitly).
 - Read `apps/e2e/tests/helpers.ts` in full, and the specs closest to your scenarios, and copy their style. Use the existing helpers rather than writing new ones. Two of them:
   - `tileButton` opens a card; never write `tile(...).getByRole('button')`;
   - `anotherPerson` and `logInAs` add a second person.
@@ -36,7 +36,7 @@ You write Playwright end-to-end tests for the family-kanban web app (`D:\kanban\
   - Before an action that needs a state (logged in, page loaded, role known, socket connected), wait for something that appears only once that state is true.
   - A check that something is hidden passes before the page knows anything. Wait first for a sign that the answer has arrived.
 - Simulate failures and slow answers with `page.route` or `holdRequests`, and the 30 s `staleTime` with `page.clock`. Never stop servers.
-- Live updates: wait for `liveConnected(page)` before another person's change. A test of what a page does without an event calls `withoutLiveUpdates(page)` before the login. `CLAUDE.md` gives the rule for clock jumps on a page with live updates.
+- Live updates: wait for `liveConnected(page)` before another person's change. A test of what a page does without an event calls `withoutLiveUpdates(page)` before the login. `apps/e2e/CLAUDE.md` gives the rule for clock jumps on a page with live updates.
 
 ## Report
 

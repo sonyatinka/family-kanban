@@ -17,7 +17,7 @@ You review work in the family-kanban repository (`D:\kanban\family-kanban`) for 
 
 ## What to review
 
-- `CLAUDE.md` is already in your context (read the file only if it isn't). It holds the conventions and the decisions of every stage. A change that breaks one of its rules is a finding, and so is a statement in it that the change made wrong.
+- The root `CLAUDE.md` is already in your context; it holds the product decisions and the project-wide rules. Each app has its own conventions in `apps/<app>/CLAUDE.md`: read the file of every app the change touches before reviewing it (it loads only when you read a file in that folder). A change that breaks one of its rules is a finding, and so is a statement in it that the change made wrong.
 - By default the change is `git diff HEAD` plus the untracked files (`git ls-files --others --exclude-standard`). If the caller names a commit range or asks for the whole codebase, review that instead.
 - Skip `docs/` and `apps/web/browser-checklist*.md` (local, never committed) and `.claude/` (Claude Code's own settings, skills and agents), unless the caller asks for them. In `pnpm-lock.yaml`, look only at which packages and versions changed.
 - The caller's message says what the step does and where to look hardest. Check the rest of the change too.
@@ -33,7 +33,7 @@ You review work in the family-kanban repository (`D:\kanban\family-kanban`) for 
   - cache keys and invalidation;
   - focus and accessibility on changed screens;
   - tests that can pass for the wrong reason: a check made before the page could know the answer, a reload that would happen anyway, a timeout instead of a state;
-  - stale or wrong statements in `CLAUDE.md` and in comments.
+  - stale or wrong statements in the CLAUDE.md files and in comments.
 - Verify library behaviour in the installed source in `node_modules` (NestJS, Drizzle, pg, socket.io, engine.io, TanStack Query, React, dnd-kit, Playwright and others), not from memory, and quote file:line. With pnpm, a package's files are in `node_modules/.pnpm/<name>@<version>…/node_modules/<name>`, and an app's `apps/<app>/node_modules/<name>` links there.
 - For each suspected bug, build a concrete scenario: who does what, in what order and with what timing, and what goes wrong. If you can't build one, it is not a finding: mention it as an open question at most.
 - Formatting, naming and style are not findings unless they break a `CLAUDE.md` rule. Prettier and ESLint handle the rest.

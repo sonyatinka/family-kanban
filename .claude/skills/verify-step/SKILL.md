@@ -41,7 +41,7 @@ pnpm db:generate --name <what_changed>   # then read the SQL in apps/api/drizzle
 pnpm db:migrate
 ```
 
-Read the generated SQL before applying it: check constraints, foreign keys with the intended `ON DELETE`, and indexes. If `db:migrate` exits 1 with no message, see the Drizzle section of CLAUDE.md (test the connection with `pg`, maybe `docker compose restart`).
+Read the generated SQL before applying it: check constraints, foreign keys with the intended `ON DELETE`, and indexes. If `db:migrate` exits 1 with no message, see "This machine" in the root CLAUDE.md (test the connection with `pg`, maybe `docker compose restart`).
 
 ## 4. Live run of the API (when API behavior changed)
 
@@ -109,7 +109,7 @@ If a scenario fails or behaves unexpectedly, that is the most valuable result of
 
 ## 5. Keep the docs in step
 
-- If the step changed conventions, env variables, commands or endpoints, update `CLAUDE.md`. Add new env variables to `.env.example` too.
+- If the step changed conventions, env variables, commands or endpoints, update the CLAUDE.md it belongs in: the root one for product decisions and project-wide rules, `apps/<app>/CLAUDE.md` for an app's conventions. Add new env variables to `.env.example` too.
 - If the step added or changed endpoints, update `apps/api/requests.http`. The user tests with it.
 
 ## 6. Report
