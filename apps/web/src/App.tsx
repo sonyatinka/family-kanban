@@ -4,13 +4,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { Provider as ReduxProvider } from 'react-redux';
 import { forgetMoves } from './api/boards';
 import { ApiError, currentSession, getUser, refreshSession, subscribe } from './api/client';
-import { queryClient } from './api/queryClient';
+import { isPrivateQuery, queryClient } from './api/queryClient';
+import { startRealtime } from './api/realtime';
 import { router } from './router';
 import { boardUiReset } from './store/boardUiSlice';
 import { store } from './store/store';
-
-// Queries of public data, which stay after a logout (the first part of their keys)
-const PUBLIC_QUERIES = new Set(['auth', 'health']);
 
 type State = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready' };
 
@@ -39,6 +37,9 @@ export function App() {
       });
   }, []);
   useEffect(start, [start]);
+
+  // Live updates: a socket for whoever is logged in, closed on logout (api/realtime.ts)
+  useEffect(startRealtime, []);
 
   useEffect(() => {
     // The same rule as for moves (currentSession in client.ts): the person in the tab changed
@@ -73,7 +74,7 @@ export function App() {
       // (the previous user's moves, see forgetMoves)
       const afterGuards = () => {
         if (getUser()) return;
-        queryClient.removeQueries({ predicate: (q) => !PUBLIC_QUERIES.has(String(q.queryKey[0])) });
+        queryClient.removeQueries({ predicate: isPrivateQuery });
         // This browser's children may be out of date (a parent revoked it meanwhile): reset
         // drops the data and asks again, so the login page never offers names from before.
         // Unlike remove, reset keeps the query in the cache, and the page's observer gets the

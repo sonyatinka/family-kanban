@@ -199,6 +199,22 @@ export async function holdRequests(
   return release;
 }
 
+// Waits until the page's socket is connected and the reload after connecting has started
+// (data-connected on the top bar's status element, set by the connect handler). A change made
+// after this reaches the page as an event; the socket's id goes with its requests. Not the
+// page's "websocket" event: Engine.IO opens its WebSocket probe before the connection is set up
+export async function liveConnected(page: Page) {
+  await expect(page.locator('header.topbar [data-connected="true"]')).toBeAttached();
+}
+
+// For a test of what the page does when it doesn't know about a change yet, as when the live
+// update about it was lost: the page's socket never reaches the API (Socket.IO starts with
+// long-polling, which this blocks), so no event and no reload after a connect. Call it before the
+// page logs in
+export async function withoutLiveUpdates(page: Page) {
+  await page.route('**/api/socket.io/**', (route) => route.abort());
+}
+
 // One board as the server keeps it, through the API (the shape tests need from it)
 export interface BoardViaApi {
   columns: { name: string; cards: { id: string; title: string }[] }[];

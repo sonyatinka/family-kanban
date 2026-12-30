@@ -148,10 +148,95 @@ test('27. a logout whose awaited refresh ends the session still lands on plain /
   await expect(page).toHaveURL('/login');
 });
 
+test('101. a refresh refused because another tab has just replaced the cookie is asked again', async ({
+  page,
+}) => {
+  const { user } = await signUpWithFamily(page, 'The Testers');
+  // Two tabs whose tokens end in the same second refresh together with one cookie: the one that
+  // comes second gets a 401 that says the cookie was just replaced. Here it happens twice (a
+  // third tab collided with the retry); the tab keeps asking and stays logged in
+  let refused = 0;
+  await page.route(
+    '**/api/auth/refresh',
+    async (route) => {
+      refused += 1;
+      await route.fulfill({ status: 401, json: { message: 'Unauthorized', reason: 'rotated' } });
+    },
+    { times: 2 },
+  );
+  await page.route(
+    '**/api/health',
+    (route) => route.fulfill({ status: 401, json: { message: 'Unauthorized' } }),
+    { times: 1 },
+  );
+  const lastTry = page.waitForResponse(
+    (r) => r.url().endsWith('/api/auth/refresh') && r.status() === 200,
+  );
+  await page.getByRole('link', { name: '← Home' }).click();
+  await lastTry;
+
+  expect(refused).toBe(2);
+  await expect(page.getByRole('heading', { name: `Hi, ${user.name}` })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeHidden();
+});
+
+test('102. two tabs restored at once: the one whose refresh comes second still logs in', async ({
+  page,
+}) => {
+  const { user } = await signUpWithFamily(page, 'The Testers');
+  // The restore at startup gets the same answer when another tab restores with the same cookie
+  let refused = 0;
+  await page.route(
+    '**/api/auth/refresh',
+    async (route) => {
+      refused += 1;
+      await route.fulfill({ status: 401, json: { message: 'Unauthorized', reason: 'rotated' } });
+    },
+    { times: 1 },
+  );
+  const lastTry = page.waitForResponse(
+    (r) => r.url().endsWith('/api/auth/refresh') && r.status() === 200,
+  );
+  await page.reload();
+  await lastTry;
+
+  expect(refused).toBe(1);
+  await expect(page.getByRole('heading', { name: 'The Testers', level: 1 })).toBeVisible();
+  await expect(page.getByRole('banner').getByText(user.name)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeHidden();
+});
+
+test('103. a refresh that keeps saying "just replaced" is asked again 3 times, then the session ends', async ({
+  page,
+}) => {
+  await signUpWithFamily(page, 'The Testers');
+  // The server says "just replaced" for any token revoked less than 10 s ago, a logout or a "log
+  // out everywhere" included. Only the limit on retries ends such a session: without it the tab
+  // would keep asking, and after 10 s the server would take it for theft and log the person out
+  // on every device. Every refresh is refused here, for as long as the test runs
+  let refused = 0;
+  await page.route('**/api/auth/refresh', async (route) => {
+    refused += 1;
+    await route.fulfill({ status: 401, json: { message: 'Unauthorized', reason: 'rotated' } });
+  });
+  await page.route(
+    '**/api/health',
+    (route) => route.fulfill({ status: 401, json: { message: 'Unauthorized' } }),
+    { times: 1 },
+  );
+  await page.getByRole('link', { name: '← Home' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Log in' })).toBeVisible();
+  // The first refresh and 3 retries, one after another; the session ends only after the last one
+  // answered. Nothing on the login page refreshes, so no 5th request comes later
+  expect(refused).toBe(4);
+});
+
 // Going to the home page from the family page runs the status check. It gets a 401 (as if the
 // access token expired), so the app refreshes the session. The refresh's answer is held back
 // until release(): 'server' sends the refresh to the server (which rotates the cookie at once)
-// and holds its real answer, 401 answers "no session" instead.
+// and holds its real answer, 401 answers "no session" instead (a plain 401: only one that says
+// the cookie was just replaced is asked again).
 async function refreshOnTheWayHome(page: Page, answer: 'server' | 401) {
   await page.route(
     '**/api/health',

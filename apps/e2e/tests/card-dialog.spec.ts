@@ -14,6 +14,7 @@ import {
   sqlLikeAnOldRelease,
   tile,
   tileButton,
+  withoutLiveUpdates,
   UUID,
 } from './helpers';
 
@@ -499,6 +500,9 @@ test('C13. a card deleted elsewhere keeps its dialog open with a notice and the 
   page,
   request,
 }) => {
+  // The live update would show the notice at once (test 99): this is the page that missed it,
+  // and finds out from the 404 of its Save
+  await withoutLiveUpdates(page);
   const { user } = await signUpWithFamily(page, 'The Testers');
   const board = await createBoard(page, 'Chores');
   await addCard(page, 'To do', 'Wash the car');
@@ -545,8 +549,10 @@ test('C14. saving one field does not undo what someone else changed in another f
   request,
 }) => {
   // The board is reloaded in the background only once it is stale (30 s); the test moves the
-  // page's clock instead of waiting
+  // page's clock instead of waiting. Without live updates, which would reload it at once: this
+  // is the reload that stays for a socket that is down
   await page.clock.install();
+  await withoutLiveUpdates(page);
   const { user } = await signUpWithFamily(page, 'The Testers');
   const board = await createBoard(page, 'Chores');
   await addCard(page, 'To do', 'Trash');
@@ -882,8 +888,10 @@ test('C27. after a delete that really failed, a later delete elsewhere blames "s
   request,
 }) => {
   // A background reload of the board is needed while the dialog is open: it comes when the
-  // data is stale (30 s, moved with the page clock) and the tab becomes visible again
+  // data is stale (30 s, moved with the page clock) and the tab becomes visible again. Without
+  // live updates, which would bring it at once (test 99)
   await page.clock.install();
+  await withoutLiveUpdates(page);
   const { user } = await signUpWithFamily(page, 'The Testers');
   const board = await createBoard(page, 'Chores');
   await addCard(page, 'To do', 'Wash the car');

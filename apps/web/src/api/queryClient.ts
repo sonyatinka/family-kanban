@@ -1,5 +1,13 @@
-import { MutationCache, QueryClient } from '@tanstack/react-query';
+import { MutationCache, QueryClient, type Query } from '@tanstack/react-query';
 import { ApiError } from './client';
+
+// Queries of public data (the first part of their keys): they stay after a logout (App.tsx), and
+// a reconnect of the socket doesn't read them again (realtime.ts)
+const PUBLIC_QUERIES = new Set(['auth', 'health']);
+
+export function isPrivateQuery(query: Query): boolean {
+  return !PUBLIC_QUERIES.has(String(query.queryKey[0]));
+}
 
 // One cache of server data for the whole app. Components ask for data by key (useQuery),
 // and the client decides whether to use the cached copy or go to the API.

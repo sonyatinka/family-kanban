@@ -17,7 +17,7 @@ import { uuidParam } from '../common/uuid-param';
 import { ZodBody } from '../common/zod-body.decorator';
 import { ApiDoc } from '../swagger/api-doc.decorator';
 import { MembersService } from './members.service';
-import { Broadcast } from '../realtime/broadcast';
+import { Broadcast, SocketId } from '../realtime/broadcast';
 
 const LAST_PARENT = 'The family would be left without a parent';
 
@@ -75,8 +75,9 @@ export class MembersController {
     @CurrentUser() user: AuthUser,
     @Resource('family') family: FamilyResource,
     @Param('userId', uuidParam('Invalid user id')) userId: string,
+    @SocketId() except: string | undefined,
   ): Promise<void> {
-    return this.members.remove(family, user.id, userId);
+    return this.members.remove(family, user.id, userId, except);
   }
 
   // POST /api/families/:familyId/children → 201, the new child account as a member
@@ -144,7 +145,11 @@ export class MembersController {
       409: `${LAST_PARENT}, or I am a child account (a parent removes it)`,
     },
   })
-  leave(@CurrentUser() user: AuthUser, @Resource('family') family: FamilyResource): Promise<void> {
-    return this.members.leave(family, user.id);
+  leave(
+    @CurrentUser() user: AuthUser,
+    @Resource('family') family: FamilyResource,
+    @SocketId() except: string | undefined,
+  ): Promise<void> {
+    return this.members.leave(family, user.id, except);
   }
 }

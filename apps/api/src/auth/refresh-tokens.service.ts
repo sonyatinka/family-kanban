@@ -57,8 +57,12 @@ export class RefreshTokensService {
   }
 
   // Exchanges a refresh token for a new one (rotation). The old one is revoked and can't be reused.
-  // Returns null if the token is unknown, expired or already used.
-  async rotate(token: string): Promise<{ userId: string; next: IssuedRefreshToken } | null> {
+  // Returns null if the token is unknown, expired or already used, and 'rotated' if it was
+  // revoked less than 10 s ago (usually by a parallel refresh with the same cookie, possibly by a
+  // logout; see handleReuse).
+  async rotate(
+    token: string,
+  ): Promise<{ userId: string; next: IssuedRefreshToken } | 'rotated' | null> {
     const hash = sha256(token);
 
     const result = await this.db.transaction(async (tx) => {
@@ -90,8 +94,7 @@ export class RefreshTokensService {
     if (result) return result;
 
     // Outside the transaction: an exception must not roll back the revocation
-    await this.handleReuse(hash);
-    return null;
+    return (await this.handleReuse(hash)) ? 'rotated' : null;
   }
 
   // Log out on one device. An unknown or already revoked token is not an error
@@ -121,8 +124,11 @@ export class RefreshTokensService {
 
   // The token was in the database but already revoked: it was used a second time. So someone
   // else has a copy (a stolen cookie). We can't tell who of the two is the attacker, so we revoke
-  // all of the user's tokens: both have to log in again, and only the owner can.
-  private async handleReuse(hash: string): Promise<void> {
+  // all of the user's tokens: both have to log in again, and only the owner can. Returns true
+  // for a token revoked less than 10 s ago, which the 401 tells the client. That is usually the
+  // parallel request below, but revoke() and revokeAll() set revoked_at too, and nothing here
+  // records why: after a logout the client's retries end in a plain 401 or run out.
+  private async handleReuse(hash: string): Promise<boolean> {
     const [row] = await this.db
       .select({
         userId: refreshTokens.userId,
@@ -130,13 +136,15 @@ export class RefreshTokensService {
       })
       .from(refreshTokens)
       .where(and(eq(refreshTokens.tokenHash, hash), isNotNull(refreshTokens.revokedAt)));
-    if (!row) return; // unknown or simply expired token
+    if (!row) return false; // unknown or simply expired token
     // Revoked just now: most likely a parallel request from the same client. The request still
     // gets a 401 (the token is used up); the window grants no access, it only avoids logging the
-    // user out everywhere
-    if (row.justRevoked) return;
+    // user out everywhere. Saying so in the 401 gives nothing away: whoever sends this cookie
+    // again gets the same answer, and after 10 s the theft check
+    if (row.justRevoked) return true;
     this.logger.warn(`Refresh token reuse detected, user ${row.userId}`);
     await this.revokeAll(row.userId);
+    return false;
   }
 
   private async insert(db: Database | Tx, userId: string): Promise<IssuedRefreshToken> {

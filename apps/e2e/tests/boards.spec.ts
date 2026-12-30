@@ -8,6 +8,7 @@ import {
   signUp,
   holdRequests,
   signUpWithFamily,
+  withoutLiveUpdates,
   UUID,
 } from './helpers';
 
@@ -390,6 +391,8 @@ test('B15. deleting a board that is already gone leaves it like a successful del
   page,
   request,
 }) => {
+  // The live update would show "Board not found" at once (test 88): this is the page that missed it
+  await withoutLiveUpdates(page);
   const { user } = await signUpWithFamily(page, 'The Testers');
   const board = await createBoard(page, 'Chores');
 

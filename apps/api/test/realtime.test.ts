@@ -430,6 +430,25 @@ describe('who is in the family room', () => {
     );
     expect(heardLater).toEqual([]);
   });
+
+  it("the tab that leaves doesn't hear it; the same person's other tab does", async () => {
+    const family = await boardSetup();
+    const guest = await joinFamily(family.parent.token, family.familyId, 'guest');
+    const tab = await ear(guest);
+    const otherTab = await ear(guest, tab.marker);
+
+    const [heardByTab, heardByOtherTab] = await heardDuring(
+      () =>
+        call('POST', `/families/${family.familyId}/leave`, {
+          token: guest.token,
+          socketId: tab.listener.socket.id,
+        }),
+      tab,
+      otherTab,
+    );
+    expect(heardByTab).toEqual([]);
+    expect(heardByOtherTab).toEqual([{ familyId: family.familyId, what: 'members' }]);
+  });
 });
 
 describe('sessions that end', () => {

@@ -89,3 +89,11 @@ export const validationErrorResponseSchema = z.object({
 });
 
 export type ValidationErrorResponse = z.infer<typeof validationErrorResponseSchema>;
+
+// The 401 of /auth/refresh carries this reason when the cookie's token was revoked less than
+// 10 s ago. Usually another tab (or a parallel request) has just refreshed with the same cookie,
+// and the browser already holds, or is about to get, the new one; but a logout or a "log out
+// everywhere" revokes tokens too, and the server can't tell them apart. So the client asks again
+// a few times: after a rotation the retry succeeds, after a logout it gets a plain 401 or runs
+// out of tries. Any other 401 means the session is over
+export const REFRESH_ROTATED = 'rotated';

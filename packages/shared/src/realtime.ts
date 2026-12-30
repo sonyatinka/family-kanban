@@ -3,8 +3,8 @@
 // checks. An event carries no data, only what to read again: a missed event costs nothing that
 // reading everything again after a reconnect doesn't repair.
 
-// Under /api, so the dev server's proxy rule for /api can carry it too; for WebSocket that rule
-// needs ws: true (apps/web/vite.config.ts, stage 4 step 2), without it only long-polling passes
+// Under /api, so the dev server's proxy rule for /api carries it too; for WebSocket that rule
+// needs ws: true (apps/web/vite.config.ts), without it only long-polling passes
 export const SOCKET_PATH = '/api/socket.io';
 
 // The one event the API sends
@@ -22,8 +22,8 @@ export const SOCKET_ID_HEADER = 'X-Socket-Id';
 //   invites and devices (a parent who stops being one loses theirs) and the cards' assignees
 //   (a person who leaves stops being one), so it means "read the whole family again". It also
 //   means "my list of families changed": every tab of a person hears it when they create or
-//   join a family elsewhere, and when they leave or are removed. The tab that left gets it too
-//   (it goes to the person's own room, which X-Socket-Id doesn't filter);
+//   join a family elsewhere, and when they leave or are removed (the tab that left, named in
+//   X-Socket-Id, doesn't: it goes on by itself);
 // - invites, devices: the parents' lists of active invites and trusted browsers. Children and
 //   guests hear them too, though they can't read those lists: the event carries no data, it
 //   only tells that a list changed.

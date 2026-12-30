@@ -187,9 +187,12 @@ export class RealtimeGateway
   // The person left or was removed: the family's room no longer includes them, and all their
   // tabs hear it (their screens read the family again and get a 404). The event goes to their
   // own room, which they stay in, so the order of the two lines doesn't matter; the event the
-  // route sends to the family's room comes later and no longer reaches them
-  leaveFamily(userId: string, familyId: string): void {
-    this.server.to(userRoom(userId)).emit(CHANGE_EVENT, { familyId, what: 'members' });
+  // route sends to the family's room comes later and no longer reaches them. except: the tab
+  // that left (X-Socket-Id), which goes on by itself; an event sent before the answer would make
+  // its page read the family and show a 404 before it navigates away
+  leaveFamily(userId: string, familyId: string, except?: string): void {
+    const to = this.server.to(userRoom(userId));
+    (except ? to.except(except) : to).emit(CHANGE_EVENT, { familyId, what: 'members' });
     this.server.in(userRoom(userId)).socketsLeave(familyRoom(familyId));
   }
 

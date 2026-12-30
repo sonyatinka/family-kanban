@@ -1,10 +1,12 @@
-import type {
-  AuthResponse,
-  LoginRequest,
-  PinLoginRequest,
-  PublicUser,
-  RegisterRequest,
-  ValidationErrorResponse,
+import {
+  REFRESH_ROTATED,
+  SOCKET_ID_HEADER,
+  type AuthResponse,
+  type LoginRequest,
+  type PinLoginRequest,
+  type PublicUser,
+  type RegisterRequest,
+  type ValidationErrorResponse,
 } from '@family/shared';
 
 // The session lives in module memory, not in localStorage: a script injected through XSS
@@ -15,6 +17,20 @@ const listeners = new Set<() => void>();
 
 export function getUser(): PublicUser | null {
   return session?.user ?? null;
+}
+
+// For the socket's handshake (api/realtime.ts), which reads it again on every reconnect
+export function getAccessToken(): string | null {
+  return session?.accessToken ?? null;
+}
+
+// The id of this tab's socket while it is connected (api/realtime.ts). Every change sends it,
+// so the API leaves this tab out of the event about that change: the tab reloads what it
+// changed by itself (the mutation's own invalidation)
+let socketId: string | null = null;
+
+export function setSocketId(id: string | null): void {
+  socketId = id;
 }
 
 // For useSyncExternalStore: React re-renders when the session changes
@@ -80,6 +96,22 @@ async function toApiError(res: Response): Promise<ApiError> {
 let refreshing: Promise<AuthResponse | null> | null = null;
 // The logout in progress (see logout)
 let loggingOut: Promise<void> | null = null;
+// See refreshSession: how often to ask again after a 401 that says the cookie was just
+// replaced, and the random pause before each try (long enough for the other tab's answer to
+// set the new cookie; random, so tabs that collided don't collide again)
+const ROTATED_RETRIES = 3;
+const ROTATED_PAUSE_MS = [200, 800] as const;
+
+// A 401 from /auth/refresh whose reason says another refresh has just replaced the cookie
+async function justRotated(res: Response): Promise<boolean> {
+  if (res.status !== 401) return false;
+  try {
+    const body = (await res.clone().json()) as { reason?: unknown };
+    return body.reason === REFRESH_ROTATED;
+  } catch {
+    return false;
+  }
+}
 
 // Exchanges the refresh cookie for a new session. Resolves to null if there is no valid
 // session (a 401: the user has to log in). Rejects on a network error or any other status:
@@ -92,7 +124,20 @@ export function refreshSession(): Promise<AuthResponse | null> {
   refreshing ??= (async () => {
     try {
       // Same origin through the Vite proxy, so the browser sends the cookie by itself
-      const res = await fetch('/api/auth/refresh', { method: 'POST' });
+      let res = await fetch('/api/auth/refresh', { method: 'POST' });
+      // Another tab may have refreshed with the same cookie at the same moment: tokens issued in
+      // one second expire together, and every tab's socket refreshes at its token's expiry
+      // (realtime.ts); two tabs restored at startup refresh together too. The server rotated the
+      // cookie for that tab and says so in this 401 (REFRESH_ROTATED); a moment later the
+      // browser has the new cookie. So the tab asks again, a few times (a third tab may collide
+      // with the retry). The server says the same after a logout or a "log out everywhere"
+      // (it only knows the token was revoked a moment ago): then the retry gets a plain 401 or
+      // the tries run out, and the session ends. Any other 401 ends the session at once
+      for (let i = 0; i < ROTATED_RETRIES && (await justRotated(res)); i++) {
+        const [min, max] = ROTATED_PAUSE_MS;
+        await new Promise((resolve) => setTimeout(resolve, min + Math.random() * (max - min)));
+        res = await fetch('/api/auth/refresh', { method: 'POST' });
+      }
       if (!res.ok && res.status !== 401) throw await toApiError(res);
       const next = res.ok ? ((await res.json()) as AuthResponse) : null;
       setSession(next);
@@ -118,6 +163,7 @@ export async function api<T>(path: string, { method = 'GET', body }: RequestOpti
       headers: {
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
         ...(session && { Authorization: `Bearer ${session.accessToken}` }),
+        ...(socketId && method !== 'GET' && { [SOCKET_ID_HEADER]: socketId }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });

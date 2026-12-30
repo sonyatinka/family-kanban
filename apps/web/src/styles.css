@@ -81,6 +81,10 @@ a {
   gap: 4px 12px;
   align-items: center;
 }
+/* "Live updates paused": the screen may be out of date */
+.live-status {
+  color: var(--error);
+}
 
 .page {
   max-width: 480px;

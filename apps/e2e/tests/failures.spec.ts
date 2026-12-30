@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { newUser, signUp, signUpWithFamily } from './helpers';
+import { newUser, signUp, signUpWithFamily, withoutLiveUpdates } from './helpers';
 
 // Server failures. The API keeps running: page.route intercepts the browser's requests and
 // answers 500 instead, which is quicker and safer than stopping a server in the middle of a
@@ -11,7 +11,10 @@ test('8. a failed background refresh keeps the loaded family on screen', async (
   // Cached data is "fresh" for 30 s (staleTime) and is not refetched during that time.
   // Instead of really waiting 30 s, the test replaces the page's clock (Date and timers)
   // with one it controls. Until fastForward is called, this clock runs at normal speed.
+  // Without live updates: a 31 s jump can time out the socket's ping, and the reload after it
+  // reconnects would add a request to the count below
   await page.clock.install();
+  await withoutLiveUpdates(page);
   const { user, familyPath } = await signUpWithFamily(page, 'The Testers');
   await expect(page.getByText(user.email)).toBeVisible();
 

@@ -11,6 +11,7 @@ import {
   signUpWithFamily,
   tile,
   tileButton,
+  withoutLiveUpdates,
 } from './helpers';
 
 // Drag and drop (stage 2, step 5). Scenario numbers start with D.
@@ -126,6 +127,9 @@ async function boardWithCards(
   request: APIRequestContext,
   cards: Record<string, string[]>,
 ) {
+  // No live updates: these tests hold and count the board's requests, and the reload after the
+  // socket connects would be one more (the moves' own reloads are what they check)
+  await withoutLiveUpdates(page);
   const { user } = await signUpWithFamily(page, 'The Testers');
   const board = await createBoard(page, 'Chores');
   const { accessToken } = await apiLogin(request, user);

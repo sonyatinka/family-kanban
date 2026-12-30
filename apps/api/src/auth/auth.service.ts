@@ -17,6 +17,7 @@ import type {
   RegisterRequest,
   TrustedDevice,
 } from '@family/shared';
+import { REFRESH_ROTATED } from '@family/shared';
 import { isUniqueViolation, pgError } from '../common/pg-errors';
 import type { User } from '../db/schema';
 import { DevicesService } from '../devices/devices.service';
@@ -143,6 +144,13 @@ export class AuthService implements OnModuleInit {
   // A new access token for the refresh token from the cookie. The refresh token changes too (rotation)
   async refresh(token: string | undefined): Promise<AuthResult> {
     const rotated = token ? await this.refreshTokens.rotate(token) : null;
+    if (rotated === 'rotated') {
+      throw new UnauthorizedException({
+        statusCode: 401,
+        message: 'Session expired, please log in again',
+        reason: REFRESH_ROTATED,
+      });
+    }
     if (!rotated) throw new UnauthorizedException('Session expired, please log in again');
 
     const user = await this.users.findById(rotated.userId);

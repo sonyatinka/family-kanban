@@ -1,5 +1,6 @@
 import {
   applyDecorators,
+  createParamDecorator,
   Injectable,
   Logger,
   SetMetadata,
@@ -49,6 +50,18 @@ export function Broadcast(
 // Socket.IO ids are 20 characters of base64url; anything else can't name a socket
 const SOCKET_ID = /^[\w-]{1,64}$/;
 
+// The socket of the tab that sent the request (X-Socket-Id), if the header names one
+export function socketIdOf(request: Pick<AccessRequest, 'headers'>): string | undefined {
+  const header = request.headers[SOCKET_ID_HEADER.toLowerCase()];
+  return typeof header === 'string' && SOCKET_ID.test(header) ? header : undefined;
+}
+
+// @SocketId() except: string | undefined, for a service that sends an event of its own (leaving a
+// family: the event to the person's own room, see RealtimeGateway.leaveFamily)
+export const SocketId = createParamDecorator((_: unknown, context: ExecutionContext) =>
+  socketIdOf(context.switchToHttp().getRequest<AccessRequest>()),
+);
+
 @Injectable()
 export class BroadcastInterceptor implements NestInterceptor {
   private readonly logger = new Logger(BroadcastInterceptor.name);
@@ -62,8 +75,7 @@ export class BroadcastInterceptor implements NestInterceptor {
     const rule = this.reflector.get<BroadcastRule | undefined>(BROADCAST, context.getHandler());
     if (!rule) throw new Error('BroadcastInterceptor is applied by @Broadcast(), not on its own');
     const request = context.switchToHttp().getRequest<AccessRequest>();
-    const header = request.headers[SOCKET_ID_HEADER.toLowerCase()];
-    const except = typeof header === 'string' && SOCKET_ID.test(header) ? header : undefined;
+    const except = socketIdOf(request);
 
     return next.handle().pipe(
       tap((result) => {

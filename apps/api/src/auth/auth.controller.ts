@@ -149,7 +149,9 @@ export class AuthController {
       'Reads the refresh_token cookie, no body. Every call replaces the cookie with a new one.',
     status: 200,
     returns: authResponseSchema,
-    errors: { 401: 'No cookie, or the session has expired or was revoked' },
+    errors: {
+      401: 'No cookie, or the session has expired or was revoked. reason "rotated": the token was revoked less than 10 s ago, usually by a parallel refresh (possibly by a logout); ask again a few times',
+    },
   })
   async refresh(
     @Req() req: Request,

@@ -139,15 +139,20 @@ export class MembersService {
   }
 
   // A parent removes a member; removing oneself is the same as leaving
-  async remove(family: FamilyResource, callerId: string, userId: string): Promise<void> {
+  async remove(
+    family: FamilyResource,
+    callerId: string,
+    userId: string,
+    except?: string,
+  ): Promise<void> {
     const gone = await this.db.transaction(async (tx) => {
       await this.lock(tx, family.familyId, callerId);
       return this.removeMember(tx, family.familyId, userId);
     });
-    this.afterRemoval(family.familyId, userId, gone);
+    this.afterRemoval(family.familyId, userId, gone, except);
   }
 
-  async leave(family: FamilyResource, userId: string): Promise<void> {
+  async leave(family: FamilyResource, userId: string, except?: string): Promise<void> {
     const gone = await this.db.transaction(async (tx) => {
       // Anyone may leave, so no role to check, only that the caller is still in the family
       await lockFamilyAs(tx, family.familyId, userId);
@@ -157,13 +162,13 @@ export class MembersService {
       }
       return this.removeMember(tx, family.familyId, userId);
     });
-    this.afterRemoval(family.familyId, userId, gone);
+    this.afterRemoval(family.familyId, userId, gone, except);
   }
 
   // After the commit, so the person's screens find the change when they read the family again.
   // The remaining members hear it from @Broadcast on the route
-  private afterRemoval(familyId: string, userId: string, gone: Removal): void {
-    this.realtime.leaveFamily(userId, familyId);
+  private afterRemoval(familyId: string, userId: string, gone: Removal, except?: string): void {
+    this.realtime.leaveFamily(userId, familyId, except);
     if (gone.accountDeleted) this.realtime.disconnectUser(userId);
   }
 

@@ -9,6 +9,7 @@ import {
   createBoard,
   createInviteLink,
   familyIdOf,
+  liveConnected,
   logInAs,
   newUser,
   signUp,
@@ -16,6 +17,7 @@ import {
   tile,
   tileButton,
   UUID,
+  withoutLiveUpdates,
 } from './helpers';
 
 // Controls by role (stage 3, step 5). Scenario numbers 73-78. A child and a guest have the same
@@ -35,6 +37,8 @@ async function boardWithMember(
   baseURL: string | undefined,
   request: APIRequestContext,
   role: 'child' | 'guest',
+  // false: the member's page gets no live updates (a test of what it does without them)
+  live = true,
 ) {
   const { user: parent, familyPath } = await signUpWithFamily(page, 'The Testers');
   const familyId = familyIdOf(familyPath);
@@ -50,6 +54,7 @@ async function boardWithMember(
   await expect(tile(page, 'Assigned card')).toBeVisible();
 
   const memberPage = await anotherPerson(browser, baseURL);
+  if (!live) await withoutLiveUpdates(memberPage);
   await logInAs(memberPage, member);
   return { parent, familyPath, board, member, memberPage, token: accessToken };
 }
@@ -226,12 +231,15 @@ test('77b. a member removed while the board is open gets "Board not found" once 
   baseURL,
   request,
 }) => {
+  // Without live updates: the event would reload the board itself (test 91). This is the page
+  // that missed it and finds out from the family's 404
   const { board, familyPath, member, memberPage, token } = await boardWithMember(
     page,
     browser,
     baseURL,
     request,
     'guest',
+    false,
   );
   // Cached data is fresh for 30 s: the test moves the page's clock instead of waiting
   await memberPage.clock.install();
@@ -273,10 +281,9 @@ test('77c. a card a parent takes away while its dialog is open turns read-only, 
     request,
     'child',
   );
-  // The board is fresh for 30 s: the test moves the page's clock instead of waiting
-  await memberPage.clock.install();
   await memberPage.goto(`/boards/${board.id}`);
   await expect(memberPage.getByRole('button', { name: 'Move card Assigned card' })).toBeVisible();
+  await liveConnected(memberPage);
 
   // The child edits the card assigned to them, without saving yet; the focus is on Save
   await tileButton(memberPage, 'Assigned card').click();
@@ -284,20 +291,13 @@ test('77c. a card a parent takes away while its dialog is open turns read-only, 
   await dialog.getByLabel('Title').fill('My unsaved title');
   await dialog.getByRole('button', { name: 'Save' }).focus();
 
-  // A parent takes the card away (nobody is assigned now), and the board reloads when the
-  // child comes back to the tab
+  // A parent takes the card away (nobody is assigned now): the live update reloads the board
   const cardId = await cardIdViaApi(request, token, board.id, 'Assigned card');
   const res = await request.patch(`/api/cards/${cardId}`, {
     headers: { Authorization: `Bearer ${token}` },
     data: { assigneeId: null },
   });
   expect(res.status()).toBe(200);
-  await memberPage.clock.fastForward(31_000);
-  const reloaded = memberPage.waitForResponse(
-    (r) => r.request().method() === 'GET' && r.url().endsWith(`/api/boards/${board.id}`),
-  );
-  await memberPage.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
-  expect((await reloaded).status()).toBe(200);
 
   await expect(dialog.getByText(READ_ONLY_NOTE)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Save' })).toHaveCount(0);

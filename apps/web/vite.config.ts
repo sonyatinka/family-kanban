@@ -17,9 +17,10 @@ export default defineConfig({
   server: {
     port: 5173,
     // Requests to /api go to NestJS, so the frontend and the API look like one site.
-    // The e2e tests run their own API on another port and set API_PROXY_TARGET.
+    // The e2e tests run their own API on another port and set API_PROXY_TARGET. ws: the live
+    // updates' socket (/api/socket.io) upgrades to a WebSocket, which a plain rule doesn't carry
     proxy: {
-      '/api': process.env.API_PROXY_TARGET ?? 'http://localhost:3000',
+      '/api': { target: process.env.API_PROXY_TARGET ?? 'http://localhost:3000', ws: true },
     },
   },
 });
