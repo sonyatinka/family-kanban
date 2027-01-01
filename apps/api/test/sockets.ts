@@ -1,8 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { io, type Socket } from 'socket.io-client';
 import { inject } from 'vitest';
-import { CHANGE_EVENT, SOCKET_PATH, type FamilyChange } from '@family/shared';
-import { API_ORIGIN } from './helpers';
+import { CHANGE_EVENT, SOCKET_PATH, type FamilyChange, type FamilyDetails } from '@family/shared';
+import { API_ORIGIN, call, expectStatus, type TestUser } from './helpers';
 
 const WAIT_MS = 5000;
 
@@ -17,8 +17,9 @@ export interface Listener {
   disconnected: Promise<string>;
 }
 
-function open(token: string | undefined): Socket {
-  return io(API_ORIGIN, {
+// origin: another API process than the shared test one (cluster.test.ts)
+function open(token: string | undefined, origin = API_ORIGIN): Socket {
+  return io(origin, {
     path: SOCKET_PATH,
     auth: token === undefined ? {} : { token },
     // The handshake over HTTP long-polling is fine too, but one transport keeps the tests simple
@@ -32,8 +33,8 @@ function open(token: string | undefined): Socket {
 
 // Connects with an access token and waits until the API has let the socket in: from then on it
 // is in the rooms of the person's families (the API joins them before the connect event)
-export async function listen(token: string): Promise<Listener> {
-  const socket = open(token);
+export async function listen(token: string, origin?: string): Promise<Listener> {
+  const socket = open(token, origin);
   const events: FamilyChange[] = [];
   const waiting: Array<{
     match: (c: FamilyChange) => boolean;
@@ -108,4 +109,65 @@ export function signToken(userId: string, lifetimeSeconds: number, secret?: stri
   const key = secret ?? inject('testApi').env.JWT_ACCESS_SECRET;
   const signature = createHmac('sha256', key).update(unsigned).digest('base64url');
   return `${unsigned}.${signature}`;
+}
+
+// A test proves that a socket heard nothing (or only what it should) with a marker: after the
+// requests, the listener's own second family changes, and the test waits for that event. One
+// socket gets its events in the order the API sent them (through Redis too: one process
+// publishes on one connection, another reads on one), and a request sends its events before it
+// answers, so whatever the requests sent has arrived by the time the marker does. No waiting for
+// a timeout. Not covered: what another process sends by itself after a signal (it sets the rooms
+// once it has read the memberships), which cluster.test.ts waits for with until.
+export interface Marker {
+  token: string;
+  familyId: string;
+}
+
+// A socket of the user, with the family its markers change. Two tabs of one person share one
+// marker (pass the first tab's), so neither hears the other's marker before its own
+export interface Ear {
+  listener: Listener;
+  marker: Marker;
+}
+
+export async function ear(
+  user: TestUser,
+  { marker, origin }: { marker?: Marker; origin?: string } = {},
+): Promise<Ear> {
+  if (!marker) {
+    const family = expectStatus(
+      await call<FamilyDetails>('POST', '/families', {
+        token: user.token,
+        body: { name: 'Marker family' },
+      }),
+      201,
+    );
+    marker = { token: user.token, familyId: family.id };
+  }
+  return { listener: await listen(user.token, origin), marker };
+}
+
+// Runs the action, then the markers, and returns what each socket heard in between
+export async function heardDuring(action: () => Promise<unknown>, ...ears: Ear[]) {
+  const starts = ears.map((e) => e.listener.events.length);
+  await action();
+  const markers = new Map(ears.map((e) => [e.marker.familyId, e.marker]));
+  for (const marker of markers.values()) {
+    expectStatus(
+      await call('POST', `/families/${marker.familyId}/boards`, {
+        token: marker.token,
+        body: { name: 'Marker' },
+      }),
+      201,
+    );
+  }
+  return Promise.all(
+    ears.map(async ({ listener, marker }, i) => {
+      const seen = await listener.next(
+        (c) => c.familyId === marker.familyId && c.what === 'boards',
+        starts[i],
+      );
+      return listener.events.slice(starts[i], listener.events.indexOf(seen));
+    }),
+  );
 }

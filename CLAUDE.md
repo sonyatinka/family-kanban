@@ -5,8 +5,8 @@ Family kanban: a learning project for family time management on kanban boards, b
 ## Status
 
 - Stage 0 (foundation), 1 (users, families, invites, login), 2 (boards, columns, cards, drag and drop, Swagger), 3 (roles, members, child accounts, API tests) are done.
-- Stage 4 (real-time) is in progress. Done: 1. Socket.IO gateway, a room per family; 2. the web socket client; 3. a `version` on cards with "Save mine" / "Take theirs".
-- Next: 4. Redis adapter (several API processes). Note for it: the room updates of two changes can run in the opposite order of their commits (a removal and an accepted invite right after it, for the same person and family), leaving a connected socket outside the room of a family it is in until it reconnects. In one process that practically can't happen; through Redis pub/sub a delayed publish from one node can arrive after another node's.
+- Stage 4 (real-time) is done: 1. Socket.IO gateway, a room per family; 2. the web socket client; 3. a `version` on cards with "Save mine" / "Take theirs"; 4. the Redis adapter (several API processes; other processes read the memberships again instead of replaying room changes, so their order doesn't matter).
+- Next: stage 5 (recurrence and reminders). Note for stage 7: behind a load balancer Socket.IO's HTTP long-polling needs sticky sessions, or the client connects with `transports: ['websocket']` only.
 
 ## Product decisions
 
@@ -65,7 +65,7 @@ pnpm dev               # build shared once, then run the api and web dev servers
 
 **Shared types:** `pnpm dev` builds `packages/shared` once and doesn't watch it. After editing `packages/shared/src`, run `pnpm --filter @family/shared build` (or its `dev`, `tsc --watch`); until then the apps see the old types.
 
-**Ports:** API `3000`, Vite `5173` (the user's `pnpm dev`: never stop it or start a second one), Postgres `5432`, Redis `6379`. Playwright uses `3001` and `5174`, the API tests `3002`, `environment.test.ts` `3003`.
+**Ports:** API `3000`, Vite `5173` (the user's `pnpm dev`: never stop it or start a second one), Postgres `5432`, Redis `6379`. Playwright uses `3001` and `5174`, the API tests `3002`, `environment.test.ts` `3003`, `cluster.test.ts` `3004`.
 
 **Manual checks:** `apps/api/requests.http` (VS Code REST Client) for the API; [apps/web/browser-checklist.md](apps/web/browser-checklist.md) and its Russian copy [browser-checklist.ru.md](apps/web/browser-checklist.ru.md) for screens (local only, gitignored; keep both in sync and add scenarios when a step adds screens).
 

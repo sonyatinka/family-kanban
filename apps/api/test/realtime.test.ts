@@ -14,68 +14,12 @@ import {
   joinFamily,
   register,
   type Reply,
-  type TestUser,
 } from './helpers';
-import { closeAll, listen, refusal, signToken, within, type Listener } from './sockets';
+import { closeAll, ear, heardDuring, listen, refusal, signToken, within } from './sockets';
 
-// Socket.IO: who hears which change. A test proves that a socket heard nothing (or only what
-// it should) with a marker: after the requests, the listener's own second family changes, and
-// the test waits for that event. One socket gets its events in the order the API sent them, and
-// a request sends its events before it answers, so whatever the requests sent has arrived by
-// the time the marker does. No waiting for a timeout.
+// Socket.IO: who hears which change (markers: see heardDuring in sockets.ts)
 
 afterEach(closeAll);
-
-interface Marker {
-  token: string;
-  familyId: string;
-}
-
-// A socket of the user, with the family its markers change. Two tabs of one person share one
-// marker (pass the first tab's), so neither hears the other's marker before its own
-interface Ear {
-  listener: Listener;
-  marker: Marker;
-}
-
-async function ear(user: TestUser, marker?: Marker): Promise<Ear> {
-  if (!marker) {
-    const family = expectStatus(
-      await call<FamilyDetails>('POST', '/families', {
-        token: user.token,
-        body: { name: 'Marker family' },
-      }),
-      201,
-    );
-    marker = { token: user.token, familyId: family.id };
-  }
-  return { listener: await listen(user.token), marker };
-}
-
-// Runs the action, then the markers, and returns what each socket heard in between
-async function heardDuring(action: () => Promise<unknown>, ...ears: Ear[]) {
-  const starts = ears.map((e) => e.listener.events.length);
-  await action();
-  const markers = new Map(ears.map((e) => [e.marker.familyId, e.marker]));
-  for (const marker of markers.values()) {
-    expectStatus(
-      await call('POST', `/families/${marker.familyId}/boards`, {
-        token: marker.token,
-        body: { name: 'Marker' },
-      }),
-      201,
-    );
-  }
-  return Promise.all(
-    ears.map(async ({ listener, marker }, i) => {
-      const seen = await listener.next(
-        (c) => c.familyId === marker.familyId && c.what === 'boards',
-        starts[i],
-      );
-      return listener.events.slice(starts[i], listener.events.indexOf(seen));
-    }),
-  );
-}
 
 const boardChanged = (familyId: string, boardId: string): FamilyChange => ({
   familyId,
@@ -136,7 +80,7 @@ describe('who hears a change', () => {
   it("the tab that made the change doesn't hear it; the same person's other tab does", async () => {
     const family = await boardSetup();
     const tab = await ear(family.parent);
-    const otherTab = await ear(family.parent, tab.marker);
+    const otherTab = await ear(family.parent, { marker: tab.marker });
 
     const [heardByTab, heardByOtherTab] = await heardDuring(
       () =>
@@ -323,7 +267,7 @@ describe('who is in the family room', () => {
   it("a family's creator hears it from the start, in every tab", async () => {
     const user = await register();
     const tab = await ear(user);
-    const otherTab = await ear(user, tab.marker);
+    const otherTab = await ear(user, { marker: tab.marker });
     let familyId = '';
     const [heardByTab, heardByOtherTab] = await heardDuring(
       async () => {
@@ -442,7 +386,7 @@ describe('who is in the family room', () => {
     const family = await boardSetup();
     const guest = await joinFamily(family.parent.token, family.familyId, 'guest');
     const tab = await ear(guest);
-    const otherTab = await ear(guest, tab.marker);
+    const otherTab = await ear(guest, { marker: tab.marker });
 
     const [heardByTab, heardByOtherTab] = await heardDuring(
       () =>
