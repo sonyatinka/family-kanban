@@ -56,10 +56,9 @@ Fix what you find, then check that the quiz questions on the same topic don't co
 ## Publish and link
 
 1. Publish the page with the Artifact tool. A new page gets `icon` and a one-sentence `description`. Note the URL.
-2. Add the link to the quiz header row, in step order:
+2. Add the link to the quiz header row (`<p class="theory">`, inside a collapsed `<details>`), in step order:
    ```html
    <p class="theory">
-     <b>Теория:</b>
      <a href="…" target="_blank" rel="noopener">Этап 1, шаг 3 — JWT и refresh-токены</a>
      <a href="…" …>Этап 1, шаг 4 — …</a>
    </p>

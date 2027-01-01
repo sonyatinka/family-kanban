@@ -49,7 +49,7 @@ Ticket numbers (FK-001…) come from the position in this combined list. The use
 - New stage: create `STAGE<N>` after the last array and add its `forEach` push line last.
 - Never insert in the middle or reorder. If an earlier stage needs more questions after a later stage exists, create a new array (for example `STAGE1_MORE` with `stage = 1`) pushed last.
 
-The stage filter, the topic list per stage and the "latest stage by default" behavior derive from the data automatically. Only the header subtitle (`<p class="sub">`) has hand-written counts. Update it.
+The stage filter, the topic list per stage and the "latest stage by default" behavior derive from the data automatically. Only the list of stages in the header (`<ul class="stages">`, inside a collapsed `<details>`, one `<li>` per stage: its steps, topics and counts) is written by hand. Update it, and keep `<p class="sub">` to one short line: the header must not fill the first screen.
 
 ## Question format
 
@@ -89,7 +89,7 @@ Default mix per step: about 2/3 middle and 1/3 senior, 20–35 questions total, 
 ## Workflow
 
 1. Gather what the step covered (conversation, diff, files). For a large step, list the concepts first.
-2. Write the questions and append them following the rules above. Update the header subtitle counts.
+2. Write the questions and append them following the rules above. Update the stage's line in `<ul class="stages">`.
 3. Run the validator. It must exit 0. Then go through every warning:
    - "the correct option is much longer than the others" — rebalance the options.
    - "looks like an unescaped "<"" — escape it, or confirm it is a real allowed tag.
